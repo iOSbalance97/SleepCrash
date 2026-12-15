@@ -85,7 +85,7 @@ func _crear_ambiente() -> void:
 	entorno.background_color = Color(0.16, 0.18, 0.32)
 	entorno.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	entorno.ambient_light_color = Color(0.78, 0.8, 0.95)
-	entorno.ambient_light_energy = 0.55
+	entorno.ambient_light_energy = 0.32
 	entorno.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var mundo := WorldEnvironment.new()
 	mundo.environment = entorno
@@ -93,7 +93,7 @@ func _crear_ambiente() -> void:
 
 	var sol := DirectionalLight3D.new()
 	sol.rotation_degrees = Vector3(-55, 35, 0)
-	sol.light_energy = 1.1
+	sol.light_energy = 0.75
 	sol.light_color = Color(1.0, 0.96, 0.88)
 	sol.shadow_enabled = true
 	sol.directional_shadow_max_distance = 30.0
@@ -103,7 +103,7 @@ func _crear_ambiente() -> void:
 	var lampara := OmniLight3D.new()
 	lampara.position = Vector3(-6.3, 1.6, -7.0)
 	lampara.light_color = Color(1.0, 0.8, 0.5)
-	lampara.light_energy = 1.4
+	lampara.light_energy = 0.9
 	lampara.omni_range = 6.0
 	add_child(lampara)
 
@@ -236,7 +236,9 @@ func _crear_interfaz() -> void:
 	capa.add_child(_fps)
 
 	_aviso_fijado = Label.new()
-	_aviso_fijado.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_aviso_fijado.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_aviso_fijado.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_aviso_fijado.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_aviso_fijado.position.y = 20
 	_aviso_fijado.add_theme_font_size_override("font_size", 22)
 	_aviso_fijado.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
@@ -247,13 +249,14 @@ func _crear_interfaz() -> void:
 	# Ayuda breve que desaparece sola
 	var ayuda := Label.new()
 	ayuda.text = "Joystick a la izquierda · desliza a la derecha para mirar · dale almohadazos a los muñecos"
-	ayuda.set_anchors_preset(Control.PRESET_CENTER)
+	ayuda.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	ayuda.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	ayuda.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ayuda.add_theme_font_size_override("font_size", 22)
 	ayuda.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	ayuda.add_theme_constant_override("outline_size", 7)
 	capa.add_child(ayuda)
-	ayuda.position = Vector2(-ayuda.get_combined_minimum_size().x * 0.5, -150)
+	ayuda.position.y = 90
 	var t := create_tween()
 	t.tween_interval(5.0)
 	t.tween_property(ayuda, "modulate:a", 0.0, 1.0)
