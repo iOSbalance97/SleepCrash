@@ -1,0 +1,5 @@
+.godot/
+build/
+ipa/
+*.ipa
+.DS_Store

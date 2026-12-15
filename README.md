@@ -1,1 +1,39 @@
 # SleepCrash
+
+Juego de fiesta para iOS (y más adelante Android) hecho con Godot 4.8: todos contra todos a almohadazos, por rondas, hasta que solo queda uno despierto.
+
+## Descargar el IPA
+
+Cada cambio en `main` compila el juego en GitHub Actions y deja el IPA en la release **ultima**:
+
+https://github.com/iOSbalance97/SleepCrash/releases/download/ultima/SleepCrash.ipa
+
+Se instala con SideStore o LiveContainer (el IPA va sin firmar).
+
+## Controles
+
+| Acción | Táctil | Mando (DualSense) | Teclado |
+|---|---|---|---|
+| Moverse | Joystick (mitad izquierda) | Stick izquierdo | WASD |
+| Mirar | Deslizar en la mitad derecha | Stick derecho | J L I K |
+| Atacar | ATACAR | R2 / R1 | F |
+| Saltar | SALTAR | Cruz | Espacio |
+| Voltereta | ESQUIVAR | Círculo | Mayús |
+| Fijar rival | FIJAR | L2 / L1 | Q |
+| Centrar cámara | — | Pulsar stick derecho | C |
+
+## Estado
+
+- [x] Fase 1: proyecto y compilación del IPA en GitHub Actions
+- [x] Fase 2: muñeco en tercera persona, cámara, controles táctiles y mando
+- [ ] Fase 3: barra de sueño, Grogui, Dormido y Sonámbulos
+- [ ] Fase 4: partida de 10 con bots, rondas y apagón
+
+## Estructura
+
+- `scenes/main.tscn`: escena de prueba (el dormitorio).
+- `scripts/personaje.gd`: el muñeco en pijama (movimiento, almohadazo, voltereta, animación).
+- `scripts/camara_tercera.gd`: cámara detrás del personaje.
+- `scripts/controles_tactiles.gd`: joystick y botones táctiles.
+- `scripts/controles.gd`: acciones de teclado y mando.
+- `.github/workflows/ipa.yml`: compilación del IPA.
