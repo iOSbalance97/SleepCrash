@@ -32,6 +32,18 @@ jobs:
       - name: Descargar el código
         uses: actions/checkout@v4
 
+      - name: Elegir el Xcode más reciente (Godot 4.8 necesita el SDK de iOS 26)
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1 || true)
+          if [ -z "$xcode" ]; then
+            echo "::error::Este runner no tiene Xcode 26"
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
       - name: Recuperar Godot de la caché
         id: cache-godot
         uses: actions/cache@v4
