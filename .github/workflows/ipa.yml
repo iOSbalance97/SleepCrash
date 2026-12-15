@@ -31,7 +31,7 @@ jobs:
           path: |
             ~/godot
             ~/Library/Application Support/Godot/export_templates
-          key: godot-${{ env.GODOT_RELEASE }}-macos
+          key: godot-${{ env.GODOT_RELEASE }}-macos-arm64
 
       - name: Instalar Godot y las plantillas de exportación
         if: steps.cache-godot.outputs.cache-hit != 'true'
@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_RELEASE}"
           mkdir -p ~/godot
-          curl -fsSL -o /tmp/godot.zip "${base}/Godot_v${GODOT_RELEASE}_macos.universal.zip"
+          curl -fsSL -o /tmp/godot.zip "${base}/Godot_v${GODOT_RELEASE}_macos.arm64.zip"
           unzip -q /tmp/godot.zip -d ~/godot
           curl -fsSL -o /tmp/plantillas.tpz "${base}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
           destino="$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable"
