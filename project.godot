@@ -5,10 +5,14 @@ config_version=5
 [application]
 
 config/name="SleepCrash"
-config/version="0.1.0"
-run/main_scene="res://scenes/main.tscn"
+config/version="0.2.0"
+run/main_scene="res://scenes/inicio.tscn"
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
+
+[autoload]
+
+Ajustes="*res://scripts/ajustes.gd"
 
 [display]
 

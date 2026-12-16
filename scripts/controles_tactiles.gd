@@ -11,6 +11,7 @@ const RADIO_MANDO_JOY := 42.0
 
 var camara: CamaraTercera
 var al_fijar: Callable
+var al_pausar: Callable
 
 var _dedos: Dictionary = {}          # índice -> {rol, inicio, pos}
 var _joy_centro := Vector2.ZERO
@@ -21,12 +22,17 @@ var _pulsados: Dictionary = {}       # accion -> true
 var _margen_izq := 0.0
 var _margen_der := 0.0
 var _fuente: Font
+var _es_movil := false
 
 
 func _ready() -> void:
+	_es_movil = OS.has_feature("mobile")
+	# En el móvil no queremos que el ratón emulado genere toques extra
+	if _es_movil:
+		Input.emulate_touch_from_mouse = false
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fuente = ThemeDB.fallback_font
+	_fuente = Estilo.fuente_titulo()
 	resized.connect(_colocar)
 	_colocar()
 
@@ -43,12 +49,14 @@ func _colocar() -> void:
 		_margen_izq = m
 		_margen_der = m
 	var s := size
+	var e := Ajustes.tamano_botones
 	var x0 := s.x - _margen_der
 	_botones = [
-		{"accion": &"atacar", "texto": "ATACAR", "centro": Vector2(x0 - 130, s.y - 140), "radio": 78.0, "color": Color(1.0, 0.55, 0.35)},
-		{"accion": &"saltar", "texto": "SALTAR", "centro": Vector2(x0 - 285, s.y - 85), "radio": 54.0, "color": Color(0.45, 0.8, 1.0)},
-		{"accion": &"esquivar", "texto": "ESQUIVAR", "centro": Vector2(x0 - 95, s.y - 320), "radio": 54.0, "color": Color(0.6, 0.95, 0.55)},
-		{"accion": &"fijar", "texto": "FIJAR", "centro": Vector2(x0 - 250, s.y - 260), "radio": 44.0, "color": Color(1.0, 0.85, 0.35)},
+		{"accion": &"atacar", "texto": "ATACAR", "centro": Vector2(x0 - 130 * e, s.y - 140 * e), "radio": 78.0 * e, "color": Color(1.0, 0.55, 0.35)},
+		{"accion": &"saltar", "texto": "SALTAR", "centro": Vector2(x0 - 285 * e, s.y - 85 * e), "radio": 54.0 * e, "color": Color(0.45, 0.8, 1.0)},
+		{"accion": &"esquivar", "texto": "ESQUIVAR", "centro": Vector2(x0 - 95 * e, s.y - 320 * e), "radio": 54.0 * e, "color": Color(0.6, 0.95, 0.55)},
+		{"accion": &"fijar", "texto": "FIJAR", "centro": Vector2(x0 - 250 * e, s.y - 260 * e), "radio": 44.0 * e, "color": Color(1.0, 0.85, 0.35)},
+		{"accion": &"pausa", "texto": "II", "centro": Vector2(x0 - 50, 50), "radio": 34.0, "color": Color(0.85, 0.85, 0.95)},
 	]
 	queue_redraw()
 
@@ -58,6 +66,11 @@ func _input(evento: InputEvent) -> void:
 		if visible:
 			visible = false
 			_soltar_todo()
+		return
+
+	# Los toques "emulados" (del ratón) no cuentan en el móvil: evitan dedos fantasma
+	if (evento is InputEventScreenTouch or evento is InputEventScreenDrag) \
+			and evento.device == InputEvent.DEVICE_ID_EMULATION and _es_movil:
 		return
 
 	if evento is InputEventScreenTouch:
@@ -75,6 +88,9 @@ func _input(evento: InputEvent) -> void:
 
 
 func _tocar(indice: int, pos: Vector2) -> void:
+	# Si este dedo ya estaba registrado, su levantamiento se perdió: lo soltamos primero
+	if _dedos.has(indice):
+		_levantar(indice)
 	for b in _botones:
 		if pos.distance_to(b["centro"]) <= b["radio"] * 1.15:
 			_dedos[indice] = {"rol": b["accion"]}
@@ -82,19 +98,26 @@ func _tocar(indice: int, pos: Vector2) -> void:
 			if b["accion"] == &"fijar":
 				if al_fijar.is_valid():
 					al_fijar.call()
+			elif b["accion"] == &"pausa":
+				if al_pausar.is_valid():
+					al_pausar.call()
 			else:
 				Input.action_press(b["accion"])
 			queue_redraw()
 			return
 	if pos.x < size.x * 0.45:
-		if not _joy_activo:
-			_dedos[indice] = {"rol": &"joy"}
-			_joy_activo = true
-			_joy_centro = pos
-			_joy_pos = pos
-			_aplicar_joy()
-			queue_redraw()
-			return
+		# Un dedo nuevo en la zona del joystick siempre toma el control: si el anterior
+		# se quedó "pegado" (iOS no avisó al levantarlo), queda liberado aquí.
+		for otro in _dedos.keys():
+			if _dedos[otro]["rol"] == &"joy":
+				_dedos.erase(otro)
+		_dedos[indice] = {"rol": &"joy"}
+		_joy_activo = true
+		_joy_centro = pos
+		_joy_pos = pos
+		_aplicar_joy()
+		queue_redraw()
+		return
 	_dedos[indice] = {"rol": &"camara"}
 
 
@@ -125,7 +148,7 @@ func _levantar(indice: int) -> void:
 		_aplicar_joy()
 	elif rol != &"camara":
 		_pulsados.erase(rol)
-		if rol != &"fijar":
+		if rol != &"fijar" and rol != &"pausa":
 			Input.action_release(rol)
 	queue_redraw()
 
@@ -153,10 +176,17 @@ func _soltar_todo() -> void:
 	for indice in _dedos.keys():
 		_levantar(indice)
 	_dedos.clear()
+	_joy_activo = false
+	_aplicar_joy()
+	for accion in [&"atacar", &"saltar", &"esquivar"]:
+		Input.action_release(accion)
+	_pulsados.clear()
+	queue_redraw()
 
 
 func _notification(que: int) -> void:
-	if que == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if que == NOTIFICATION_APPLICATION_FOCUS_OUT or que == NOTIFICATION_APPLICATION_PAUSED \
+			or que == NOTIFICATION_EXIT_TREE:
 		_soltar_todo()
 
 

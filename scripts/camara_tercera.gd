@@ -43,8 +43,9 @@ func _ready() -> void:
 
 
 func rotar_tactil(relativo: Vector2) -> void:
-	yaw -= relativo.x * SENS_TACTIL
-	pitch = clampf(pitch - relativo.y * SENS_TACTIL, PITCH_MIN, PITCH_MAX)
+	var s := SENS_TACTIL * Ajustes.sensibilidad
+	yaw -= relativo.x * s
+	pitch = clampf(pitch - relativo.y * s * (-1.0 if Ajustes.invertir_y else 1.0), PITCH_MIN, PITCH_MAX)
 	_sin_tocar = 0.0
 
 
@@ -58,8 +59,9 @@ func centrar() -> void:
 func _process(delta: float) -> void:
 	var stick := Input.get_vector("camara_izq", "camara_der", "camara_arriba", "camara_abajo")
 	if stick != Vector2.ZERO:
-		yaw -= stick.x * SENS_MANDO * delta
-		pitch = clampf(pitch - stick.y * SENS_MANDO * 0.7 * delta, PITCH_MIN, PITCH_MAX)
+		var s := SENS_MANDO * Ajustes.sensibilidad
+		yaw -= stick.x * s * delta
+		pitch = clampf(pitch - stick.y * s * 0.7 * delta * (-1.0 if Ajustes.invertir_y else 1.0), PITCH_MIN, PITCH_MAX)
 		_sin_tocar = 0.0
 	else:
 		_sin_tocar += delta

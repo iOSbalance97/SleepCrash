@@ -25,6 +25,7 @@ static func configurar() -> void:
 	_accion("esquivar", [_tecla(KEY_SHIFT), _boton(JOY_BUTTON_B)])
 	_accion("fijar", [_tecla(KEY_Q), _eje(JOY_AXIS_TRIGGER_LEFT, 1.0), _boton(JOY_BUTTON_LEFT_SHOULDER)])
 	_accion("centrar_camara", [_tecla(KEY_C), _boton(JOY_BUTTON_RIGHT_STICK)])
+	_accion("pausa", [_tecla(KEY_ESCAPE), _tecla(KEY_P), _boton(JOY_BUTTON_START)])
 
 
 static func _accion(nombre: StringName, eventos: Array) -> void:

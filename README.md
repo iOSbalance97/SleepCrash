@@ -26,14 +26,20 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 
 - [x] Fase 1: proyecto y compilación del IPA en GitHub Actions
 - [x] Fase 2: muñeco en tercera persona, cámara, controles táctiles y mando
+- [x] Calidad: estilo de dibujo animado con contornos, 6 personajes, 8 armas, 8 objetos, La Casa con 5 habitaciones y pantalla de inicio
 - [ ] Fase 3: barra de sueño, Grogui, Dormido y Sonámbulos
 - [ ] Fase 4: partida de 10 con bots, rondas y apagón
 
 ## Estructura
 
-- `scenes/main.tscn`: escena de prueba (el dormitorio).
+- `scenes/inicio.tscn`: pantalla de inicio (principal, personajes, galería y opciones).
+- `scenes/partida.tscn`: modo práctica en La Casa.
 - `scripts/personaje.gd`: el muñeco en pijama (movimiento, almohadazo, voltereta, animación).
-- `scripts/camara_tercera.gd`: cámara detrás del personaje.
-- `scripts/controles_tactiles.gd`: joystick y botones táctiles.
-- `scripts/controles.gd`: acciones de teclado y mando.
+- `scripts/modelado/constructor.gd`: crea mallas suaves (tornos, cápsulas, cajas redondeadas...) con color y patrón por vértice.
+- `scripts/modelado/modelos_personajes.gd`: los 6 personajes.
+- `scripts/modelado/modelos_objetos.gd`: armas, objetos y decorados.
+- `scripts/escenarios/casa.gd`: La Casa (paredes, puertas, ventanas, muebles, luces y colisiones).
+- `shaders/toon.gdshader` y `shaders/contorno.gdshader`: estilo de dibujo animado.
+- `scripts/ui/`: menús y tema visual. `scripts/ajustes.gd`: ajustes guardados.
+- `fuentes/`: Archivo Black y Montserrat (licencia OFL).
 - `.github/workflows/ipa.yml`: compilación del IPA.

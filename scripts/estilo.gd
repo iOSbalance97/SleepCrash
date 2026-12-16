@@ -7,9 +7,33 @@ const CAPA_PERSONAJES := 2
 const CAPA_OBJETOS := 4
 
 static var _cache: Dictionary = {}
+static var _toon: ShaderMaterial
+static var _toon_sin_contorno: ShaderMaterial
+static var _fuente_titulo: Font
+static var _fuente_texto: Font
+static var _fuente_texto_negrita: Font
 
 
-## Material mate con sombreado "toon" (sombras de dos tonos, como dibujo).
+## Material de dibujo animado con contorno negro (lo usan todas las mallas del constructor).
+static func material_toon() -> ShaderMaterial:
+	if _toon == null:
+		_toon = ShaderMaterial.new()
+		_toon.shader = load("res://shaders/toon.gdshader")
+		var contorno := ShaderMaterial.new()
+		contorno.shader = load("res://shaders/contorno.gdshader")
+		_toon.next_pass = contorno
+	return _toon
+
+
+## Igual pero sin contorno (suelos grandes, donde el contorno no aporta).
+static func material_toon_sin_contorno() -> ShaderMaterial:
+	if _toon_sin_contorno == null:
+		_toon_sin_contorno = ShaderMaterial.new()
+		_toon_sin_contorno.shader = load("res://shaders/toon.gdshader")
+	return _toon_sin_contorno
+
+
+## Material mate simple de un color (para cosas sueltas sin constructor).
 static func material(color: Color) -> StandardMaterial3D:
 	var clave := color.to_html()
 	if _cache.has(clave):
@@ -23,10 +47,41 @@ static func material(color: Color) -> StandardMaterial3D:
 	return m
 
 
+static func fuente_titulo() -> Font:
+	if _fuente_titulo == null:
+		_fuente_titulo = load("res://fuentes/ArchivoBlack-Regular.ttf")
+	return _fuente_titulo
+
+
+static func fuente_texto(negrita := false) -> Font:
+	if negrita:
+		if _fuente_texto_negrita == null:
+			var v := FontVariation.new()
+			v.base_font = load("res://fuentes/Montserrat.ttf")
+			v.variation_opentype = {"weight": 800}
+			_fuente_texto_negrita = v
+		return _fuente_texto_negrita
+	if _fuente_texto == null:
+		var v := FontVariation.new()
+		v.base_font = load("res://fuentes/Montserrat.ttf")
+		v.variation_opentype = {"weight": 600}
+		_fuente_texto = v
+	return _fuente_texto
+
+
+## Instancia una malla del constructor.
+static func instancia(malla: Mesh, pos := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = malla
+	mi.position = pos
+	return mi
+
+
 ## Texto de cómic que aparece, sube y se desvanece (¡PUM!, ¡WHAM!...).
 static func onomatopeya(padre: Node, posicion: Vector3, texto: String, color := Color(1.0, 0.85, 0.15)) -> void:
 	var etiqueta := Label3D.new()
 	etiqueta.text = texto
+	etiqueta.font = fuente_titulo()
 	etiqueta.font_size = 96
 	etiqueta.outline_size = 24
 	etiqueta.modulate = color
