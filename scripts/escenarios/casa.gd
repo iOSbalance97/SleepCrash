@@ -820,15 +820,20 @@ func _luces() -> void:
 	entorno.background_color = Color(0.09, 0.1, 0.22)
 	entorno.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	entorno.ambient_light_color = Color(0.68, 0.68, 0.92)
-	entorno.ambient_light_energy = 0.42
-	entorno.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	entorno.ambient_light_energy = 0.5
+	entorno.tonemap_mode = Environment.TONE_MAPPER_AGX
+	entorno.tonemap_exposure = 1.05
+	# Un pelín menos de saturación para que los colores no chillen
+	entorno.adjustment_enabled = true
+	entorno.adjustment_saturation = 0.95
+	entorno.adjustment_contrast = 1.06
 	var mundo := WorldEnvironment.new()
 	mundo.environment = entorno
 	add_child(mundo)
 
 	var luna := DirectionalLight3D.new()
 	luna.rotation_degrees = Vector3(-58, 28, 0)
-	luna.light_energy = 0.62
+	luna.light_energy = 1.05
 	luna.light_color = Color(0.92, 0.92, 1.0)
 	luna.shadow_enabled = true
 	luna.directional_shadow_max_distance = 40.0
@@ -846,7 +851,7 @@ func _luces() -> void:
 		var l := OmniLight3D.new()
 		l.position = mapear(datos[0])
 		l.light_color = datos[1]
-		l.light_energy = 0.9
+		l.light_energy = 1.3
 		l.omni_range = 12.0
 		l.omni_attenuation = 1.2
 		add_child(l)

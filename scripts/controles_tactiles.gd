@@ -12,6 +12,7 @@ const RADIO_MANDO_JOY := 42.0
 var camara: CamaraTercera
 var al_fijar: Callable
 var al_pausar: Callable
+var al_despertar: Callable
 ## "normal", "grogui", "dormido" o "sonambulo": cambia qué botones se ven
 var modo := "normal":
 	set(valor):
@@ -75,6 +76,7 @@ func _colocar() -> void:
 		{"accion": &"esquivar", "texto": "ESQUIVAR", "centro": Vector2(x0 - 95 * e, s.y - 320 * e), "radio": 54.0 * e, "color": Color(0.6, 0.95, 0.55)},
 		{"accion": &"fijar", "texto": "FIJAR", "centro": Vector2(x0 - 250 * e, s.y - 260 * e), "radio": 44.0 * e, "color": Color(1.0, 0.85, 0.35)},
 		{"accion": &"pausa", "texto": "II", "centro": Vector2(x0 - 50, 50), "radio": 34.0, "color": Color(0.85, 0.85, 0.95)},
+		{"accion": &"despertar", "texto": "DESPERTAR", "centro": Vector2(s.x * 0.5, 130), "radio": 58.0, "color": Color(1.0, 0.82, 0.3)},
 	]
 	queue_redraw()
 
@@ -109,6 +111,8 @@ func _visible(b: Dictionary) -> bool:
 	match b["accion"]:
 		&"pausa":
 			return true
+		&"despertar":
+			return modo == "sonambulo" and al_despertar.is_valid()
 		&"atacar":
 			return modo != "dormido"
 		_:
@@ -139,6 +143,8 @@ func _tocar(indice: int, pos: Vector2) -> void:
 			elif b["accion"] == &"pausa":
 				if al_pausar.is_valid():
 					al_pausar.call()
+			elif b["accion"] == &"despertar":
+				al_despertar.call()
 			else:
 				Input.action_press(b["accion"])
 			queue_redraw()
@@ -186,7 +192,7 @@ func _levantar(indice: int) -> void:
 		_aplicar_joy()
 	elif rol != &"camara":
 		_pulsados.erase(rol)
-		if rol != &"fijar" and rol != &"pausa":
+		if rol != &"fijar" and rol != &"pausa" and rol != &"despertar":
 			Input.action_release(rol)
 	queue_redraw()
 

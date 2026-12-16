@@ -15,7 +15,9 @@ signal estado_cambiado(nuevo: int)
 
 enum Estado { DESPIERTO, GROGUI, DORMIDO, SONAMBULO }
 
-const VELOCIDAD := 5.5
+const VELOCIDAD := 6.2          # velocidad máxima (corriendo)
+const VEL_ANDAR := 2.4          # joystick poco empujado
+const VEL_CORRER := 6.2         # joystick a fondo
 const ACELERACION := 32.0
 const FRENADO := 26.0
 const CONTROL_AIRE := 0.45
@@ -111,6 +113,9 @@ var _saco: Node3D
 var _t_ia := 0.0
 var _dir_ia := Vector3.ZERO
 var _recarga_ia := 1.0
+var _t_atascado := 0.0
+var _t_rodeo := 0.0
+var _lado_rodeo := 1.0
 
 # Voltereta: centro y radio de la "bola" del personaje encogido (se miden al crearlo)
 var _raiz_bola := Vector3.ZERO
@@ -145,6 +150,9 @@ func _ready() -> void:
 		_etiqueta.outline_modulate = Color(0.12, 0.09, 0.17)
 		_etiqueta.pixel_size = 0.006
 		_etiqueta.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		# Que no tape la pantalla cuando está pegado a la cámara
+		_etiqueta.visibility_range_begin = 2.8
+		_etiqueta.visibility_range_end = 30.0
 		add_child(_etiqueta)
 	_actualizar_etiqueta()
 
@@ -365,7 +373,10 @@ func _physics_process(delta: float) -> void:
 	elif _t_aturdido > 0.0:
 		horizontal = horizontal.move_toward(Vector3.ZERO, FRENADO * 0.5 * delta)
 	else:
-		var objetivo := dir * VELOCIDAD * factor
+		var empuje := minf(dir.length(), 1.0)
+		var objetivo := Vector3.ZERO
+		if empuje > 0.01:
+			objetivo = dir / dir.length() * rapidez_para(empuje) * factor
 		if _t_ataque > 0.0:
 			objetivo *= 0.35
 		var acel := (ACELERACION if dir != Vector3.ZERO else FRENADO) * (1.0 if en_suelo else CONTROL_AIRE)
@@ -399,8 +410,14 @@ func _physics_process(delta: float) -> void:
 	_vel_anterior = velocity
 
 
+## Poco empujado = andar; a fondo = correr.
+static func rapidez_para(empuje: float) -> float:
+	return VEL_ANDAR * smoothstep(0.05, 0.45, empuje) + (VEL_CORRER - VEL_ANDAR) * smoothstep(0.7, 0.92, empuje)
+
+
 func _direccion_entrada() -> Vector3:
-	var v := Input.get_vector("mover_izq", "mover_der", "mover_arriba", "mover_abajo")
+	# Zona muerta pequeña: así se aprovecha todo el recorrido del joystick (andar / correr)
+	var v := Input.get_vector("mover_izq", "mover_der", "mover_arriba", "mover_abajo", 0.12)
 	if v == Vector2.ZERO:
 		return Vector3.ZERO
 	var yaw := camara.yaw if camara else 0.0
@@ -507,6 +524,8 @@ func _resolver_impacto() -> void:
 	for r in get_world_3d().direct_space_state.intersect_shape(consulta, 16):
 		var c: Object = r["collider"]
 		if c is Personaje:
+			if not _hay_vision(c as Personaje):
+				continue
 			(c as Personaje).recibir_golpe(self, frente * EMPUJE_ALMOHADA + Vector3(0, 2.5, 0), SUENO_ALMOHADA)
 			acerto = true
 		elif c is RigidBody3D:
@@ -515,6 +534,14 @@ func _resolver_impacto() -> void:
 	if acerto:
 		Estilo.plumas(get_parent(), centro)
 		Estilo.onomatopeya(get_parent(), centro + Vector3(0, 0.6, 0), ["¡WHAM!", "¡PUM!", "¡PLOF!", "¡ZAS!"].pick_random())
+
+
+## Que no haya una pared entre los dos (si no, el golpe atravesaría tabiques).
+func _hay_vision(otro: Personaje) -> bool:
+	var desde := global_position + Vector3(0, 1.0, 0)
+	var hasta := otro.global_position + Vector3(0, 1.0, 0)
+	var rayo := PhysicsRayQueryParameters3D.create(desde, hasta, Estilo.CAPA_MUNDO)
+	return get_world_3d().direct_space_state.intersect_ray(rayo).is_empty()
 
 
 # ---------------------------------------------------------------- sueño y estados
@@ -838,7 +865,20 @@ func _pensar(delta: float) -> Array:
 			_recarga_ia = 1.8
 			atacar_ahora = true
 		return [Vector3.ZERO, atacar_ahora]
-	return [hacia / d * 0.22, false]
+	var dir := hacia / d
+	# Si choca con un mueble y no avanza, lo rodea un momento
+	if Vector2(velocity.x, velocity.z).length() < 0.3 and _t_aturdido <= 0.0:
+		_t_atascado += delta
+	else:
+		_t_atascado = 0.0
+	if _t_atascado > 0.5:
+		_t_atascado = 0.0
+		_t_rodeo = 1.2
+		_lado_rodeo = -_lado_rodeo
+	if _t_rodeo > 0.0:
+		_t_rodeo -= delta
+		dir = (dir * 0.3 + dir.cross(Vector3.UP) * _lado_rodeo).normalized()
+	return [dir * 0.25, false]
 
 
 # ---------------------------------------------------------------- animación
@@ -902,40 +942,55 @@ func _animar(delta: float, en_suelo: bool) -> void:
 	_rodar.scale = _rodar.scale.lerp(Vector3.ONE, suave)
 	_raiz.position = _raiz.position.lerp(Vector3(0, -ALTURA_PIVOTE, 0), suave)
 
-	var marcha := clampf(vel_h / VELOCIDAD, 0.0, 1.0)
+	# marcha: 0 quieto -> 1 andando; carrera: 0 andando -> 1 corriendo a tope
+	var marcha := clampf(vel_h / VEL_ANDAR, 0.0, 1.0)
+	var carrera := clampf((vel_h - VEL_ANDAR) / (VEL_CORRER - VEL_ANDAR), 0.0, 1.0)
 	if en_suelo and vel_h > 0.3:
-		_t_paso += delta * (4.6 + vel_h * 1.15)
+		_t_paso += delta * (4.2 + vel_h * 1.5)
 	else:
 		_t_paso = lerpf(_t_paso, roundf(_t_paso / PI) * PI, suave)
 	var paso := sin(_t_paso)
+	var bote := absf(cos(_t_paso))
 
-	# ---- Cuerpo: encorvado hacia atrás, barriga fuera, balanceo perezoso
-	var inclinacion := 0.08 + 0.16 * marcha
-	var balanceo_z := paso * 0.09 * marcha
-	var giro_y := paso * 0.12 * marcha
-	var altura := 0.95 + absf(cos(_t_paso)) * 0.045 * marcha - 0.025 * marcha
-	var cabeza_x := -0.06 - 0.16 * marcha + sin(_t_paso * 2.0) * 0.03 * marcha
-	var cabeza_z := -balanceo_z * 0.7
+	# ---- Cuerpo: encorvado hacia atrás, barriga fuera, balanceo perezoso.
+	# Corriendo se echa mucho más atrás y rebota a cada zancada.
+	var inclinacion := 0.08 + 0.12 * marcha + 0.3 * carrera
+	var balanceo_z := paso * (0.09 * marcha + 0.05 * carrera)
+	var giro_y := paso * (0.12 * marcha + 0.08 * carrera)
+	var altura := 0.95 + bote * (0.045 * marcha + 0.07 * carrera) - 0.025 * marcha - 0.03 * carrera
+	var cabeza_x := -0.06 - 0.14 * marcha - 0.3 * carrera + sin(_t_paso * 2.0) * (0.03 * marcha + 0.12 * carrera)
+	var cabeza_z := -balanceo_z * (0.7 + 0.8 * carrera)
 	var flotar := 0.0
 	# Cabezada de sueño cuando está quieto
 	if marcha < 0.1:
 		cabeza_x += pow(maxf(sin(ahora * 0.55 + _fase), 0.0), 10.0) * 0.4
 		altura += sin(ahora * 2.2 + _fase) * 0.01
 
-	var piernas := paso * 0.55 * marcha
+	var piernas := paso * (0.5 * marcha + 0.45 * carrera)
 	var pierna_izq := piernas
 	var pierna_der := -piernas
 	if not en_suelo:
 		pierna_izq = 0.55
 		pierna_der = -0.25
 
-	# Brazos: objetivo de los muelles (cuelgan en vertical aunque el cuerpo vaya echado atrás)
+	# Brazos: objetivo de los muelles (cuelgan en vertical aunque el cuerpo vaya echado atrás).
+	# Corriendo van "muertos": muelles muy blandos, arrastrados hacia atrás y botando.
 	var colgar := -inclinacion
-	var obj_bx := [colgar + paso * 0.16 * marcha, colgar - paso * 0.16 * marcha]
-	var obj_bz := [-0.07 - balanceo_z, 0.07 - balanceo_z]
-	var obj_ax := [0.12 + 0.12 * marcha, 0.12 + 0.12 * marcha]
-	var rigidez := 40.0
-	var amort := 4.5
+	var arrastre := -0.35 * carrera
+	var obj_bx := [colgar + arrastre + paso * 0.16 * marcha * (1.0 - carrera), colgar + arrastre - paso * 0.16 * marcha * (1.0 - carrera)]
+	var obj_bz := [-0.07 - 0.1 * carrera - balanceo_z, 0.07 + 0.1 * carrera - balanceo_z]
+	var obj_ax := [0.12 + 0.12 * marcha - 0.15 * carrera, 0.12 + 0.12 * marcha - 0.15 * carrera]
+	var rigidez := lerpf(40.0, 7.0, carrera)
+	var amort := lerpf(4.5, 1.1, carrera)
+	if carrera > 0.0 and en_suelo:
+		# Cada zancada sacude los brazos como si fueran de trapo
+		var golpe := cos(_t_paso * 2.0) * 26.0 * carrera * delta
+		_bvx[0] += golpe + paso * 9.0 * carrera * delta
+		_bvx[1] += golpe - paso * 9.0 * carrera * delta
+		_bvz[0] -= paso * 7.0 * carrera * delta
+		_bvz[1] -= paso * 7.0 * carrera * delta
+		_avx[0] += golpe * 1.4
+		_avx[1] += golpe * 1.4
 
 	match estado:
 		Estado.GROGUI:
@@ -1035,6 +1090,8 @@ func _animar(delta: float, en_suelo: bool) -> void:
 		_avx[i] -= _bvx[i] * 2.5 * delta
 		r = _muelle(_ax[i], _avx[i], obj_ax[i], rigidez * 1.3, amort, delta)
 		_ax[i] = clampf(r[0], -0.1, 2.4)
+		_bx[i] = clampf(_bx[i], -1.6, 3.4)
+		_bz[i] = clampf(_bz[i], -1.4, 1.4)
 		_avx[i] = r[1]
 
 	# Aplicar

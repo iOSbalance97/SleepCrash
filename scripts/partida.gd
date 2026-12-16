@@ -15,7 +15,6 @@ var _estilo_barra: StyleBoxFlat
 var _estado: Label
 var _consejo: Label
 var _velo: ColorRect
-var _despertar: Button
 var _pausa: MenuPausa
 var _fundido: ColorRect
 
@@ -104,7 +103,6 @@ func _process(_delta: float) -> void:
 func _al_cambiar_estado(e: int) -> void:
 	if tactiles == null:
 		return
-	_despertar.visible = e == Personaje.Estado.SONAMBULO
 	match e:
 		Personaje.Estado.GROGUI:
 			tactiles.modo = "grogui"
@@ -170,6 +168,7 @@ func _crear_interfaz() -> void:
 	tactiles.camara = camara
 	tactiles.al_fijar = alternar_fijado
 	tactiles.al_pausar = abrir_pausa
+	tactiles.al_despertar = _despertar_jugador
 	raiz.add_child(tactiles)
 
 	# Ficha del jugador arriba a la izquierda: nombre, barra de sueño y estado
@@ -214,14 +213,6 @@ func _crear_interfaz() -> void:
 	_consejo.position.y = 62
 	raiz.add_child(_consejo)
 
-	# Solo en práctica: volver a estar despierto cuando eres sonámbulo
-	_despertar = Tema.boton("DESPERTAR", Tema.AMARILLO, 24)
-	_despertar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_despertar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_despertar.position.y = 104
-	_despertar.visible = false
-	_despertar.pressed.connect(_despertar_jugador)
-	raiz.add_child(_despertar)
 
 	var ayuda := Tema.etiqueta("Práctica · el Sparring viene despacio a por ti: ¡duérmelo tú antes!", 24)
 	ayuda.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
@@ -254,6 +245,6 @@ func _unhandled_input(evento: InputEvent) -> void:
 		abrir_pausa()
 		get_viewport().set_input_as_handled()
 	# Con mando: «Triángulo» para despertar cuando eres sonámbulo en práctica
-	if _despertar.visible and evento is InputEventJoypadButton and evento.pressed \
+	if jugador.estado == Personaje.Estado.SONAMBULO and evento is InputEventJoypadButton and evento.pressed \
 			and (evento as InputEventJoypadButton).button_index == JOY_BUTTON_Y:
 		_despertar_jugador()

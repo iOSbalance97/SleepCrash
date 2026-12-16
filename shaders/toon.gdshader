@@ -4,7 +4,7 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform float suavidad = 0.06;
-uniform float borde_luz = 0.18;
+uniform float borde_luz = 0.07;
 
 varying vec3 pos_local;
 varying vec3 pos_mundo;
@@ -90,5 +90,6 @@ void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	float d = smoothstep(0.0, suavidad, ndl) * ATTENUATION;
 	float tono = smoothstep(0.04, 0.1, d) * 0.65 + smoothstep(0.5, 0.56, d) * 0.35;
-	DIFFUSE_LIGHT += LIGHT_COLOR * tono;
+	// LIGHT_COLOR ya viene multiplicado por PI en Godot 4: hay que dividirlo
+	DIFFUSE_LIGHT += LIGHT_COLOR * tono / PI;
 }
