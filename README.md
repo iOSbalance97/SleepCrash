@@ -16,7 +16,7 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 |---|---|---|---|
 | Moverse | Joystick (mitad izquierda) | Stick izquierdo | WASD |
 | Mirar | Deslizar en la mitad derecha | Stick derecho | J L I K |
-| Atacar | ATACAR | R2 / R1 | F |
+| Atacar · ¡Despierta! (Grogui) · Roncar (Sonámbulo) | ATACAR | R2 / R1 | F |
 | Saltar | SALTAR | Cruz | Espacio |
 | Voltereta | ESQUIVAR | Círculo | Mayús |
 | Fijar rival | FIJAR | L2 / L1 | Q |
@@ -27,7 +27,8 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 - [x] Fase 1: proyecto y compilación del IPA en GitHub Actions
 - [x] Fase 2: muñeco en tercera persona, cámara, controles táctiles y mando
 - [x] Calidad: estilo de dibujo animado con contornos, 6 personajes, 8 armas, 8 objetos, La Casa con 5 habitaciones y pantalla de inicio
-- [ ] Fase 3: barra de sueño, Grogui, Dormido y Sonámbulos
+- [x] Fase 3: barra de sueño, Grogui, Dormido (muñeco de trapo y saco) y Sonámbulos (ronquido y objetos lanzados)
+- [x] Casa ampliada (x1,35), brazos con codo, almohadazo con carga y latigazo, andar encorvado con brazos colgando
 - [ ] Fase 4: partida de 10 con bots, rondas y apagón
 
 ## Estructura

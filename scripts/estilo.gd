@@ -5,6 +5,7 @@ extends RefCounted
 const CAPA_MUNDO := 1
 const CAPA_PERSONAJES := 2
 const CAPA_OBJETOS := 4
+const CAPA_SONAMBULOS := 8
 
 static var _cache: Dictionary = {}
 static var _toon: ShaderMaterial

@@ -1,15 +1,19 @@
 class_name Personaje
 extends CharacterBody3D
-## Muñeco en pijama: se mueve respecto a la cámara, salta, hace la voltereta
-## y da almohadazos. Si es_muneco = true no lee los controles (muñeco de práctica).
+## Muñeco en pijama. Estados (fase 3):
+##   DESPIERTO: anda, salta, hace la voltereta y da almohadazos. Los golpes suben el sueño.
+##   GROGUI:    al llegar a 100 de sueño. Se tambalea 4 s; otro golpe lo duerme.
+##              Si aguanta (o machaca «¡Despierta!») vuelve con 70 de sueño.
+##   DORMIDO:   sale volando como un muñeco de trapo y acaba en un saco de dormir.
+##   SONAMBULO: un fantasma sale del saco. No puede golpear, pero empuja cosas y ronca.
 ##
 ## Jerarquía del modelo:
-##   _modelo (giro hacia donde mira)
-##     _rodar (pivote en el centro del cuerpo: aquí gira la voltereta)
-##       _raiz (devuelve los pies al suelo)
-##         pierna_izq, pierna_der, _cuerpo -> torso, cabeza, brazo_izq, brazo_der -> mano
+##   _modelo (hacia donde mira) -> _rodar (pivote de la voltereta) -> _raiz
+##     -> piernas, _cuerpo -> torso, cabeza, brazos -> antebrazos -> mano
 
-signal golpeado(por: Personaje)
+signal estado_cambiado(nuevo: int)
+
+enum Estado { DESPIERTO, GROGUI, DORMIDO, SONAMBULO }
 
 const VELOCIDAD := 5.5
 const ACELERACION := 32.0
@@ -20,23 +24,42 @@ const GRAVEDAD_CAIDA := 1.7
 const VEL_VOLTERETA := 9.0
 const DUR_VOLTERETA := 0.5
 const RECARGA_VOLTERETA := 0.9
-const DUR_ATAQUE := 0.34
-const MOMENTO_IMPACTO := 0.12
+const DUR_ATAQUE := 0.5
+const MOMENTO_IMPACTO := 0.25
 const ALCANCE := 1.5
 const SUENO_ALMOHADA := 8.0
 const EMPUJE_ALMOHADA := 6.5
 const RADIO_AUTOAPUNTADO := 3.2
 const ALTURA_PIVOTE := 0.55
 
+# Sueño
+const SUENO_MAX := 100.0
+const ESPERA_RECUPERAR := 5.0
+const RECUPERACION := 2.0
+const DUR_GROGUI := 4.0
+const SUENO_TRAS_GROGUI := 70.0
+const DESPIERTA_POR_TOQUE := 0.3
+const VEL_GROGUI := 0.4
+# Sonámbulo
+const VEL_SONAMBULO := 0.7
+const RECARGA_RONQUIDO := 20.0
+const SUENO_RONQUIDO := 6.0
+const ALCANCE_RONQUIDO := 4.5
+const VUELTA_BOT := 15.0
+
 @export var nombre := "Jugador"
 @export var skin := "dormilon"
 @export var es_muneco := false
 @export var mostrar_etiqueta := true
 @export var golpes_activos := true
+## "" = quieto (o controlado por el jugador), "sparring" = rival lento que ataca
+@export var ia := ""
 
 var camara: CamaraTercera
 var objetivo_fijado: Personaje
+var objetivo_ia: Personaje
 var sueno := 0.0
+var estado := Estado.DESPIERTO
 var arma := "almohada"
 
 var _modelo: Node3D
@@ -46,33 +69,60 @@ var _cuerpo: Node3D
 var _cabeza: Node3D
 var _brazo_izq: Node3D
 var _brazo_der: Node3D
+var _ante_izq: Node3D
+var _ante_der: Node3D
 var _pierna_izq: Node3D
 var _pierna_der: Node3D
 var _mano: Node3D
 var _arma_malla: MeshInstance3D
-var _etiqueta_sueno: Label3D
+var _etiqueta: Label3D
+var _estrellas: Node3D
 
 var _t_paso := 0.0
 var _t_ataque := 0.0
 var _impacto_hecho := false
+var _embestida_hecha := false
 var _t_volteretta := 0.0
 var _recarga_volteretta := 0.0
 var _dir_volteretta := Vector3.FORWARD
 var _t_aturdido := 0.0
-var _t_dormido := 0.0
+var _t_sin_golpes := 99.0
+var _t_grogui := 0.0
+var _t_estado := 0.0
+var _recarga_ronquido := 0.0
 var _orientacion := 0.0
 var _origen := Vector3.ZERO
-var _fase_reposo := randf() * TAU
-# Voltereta: centro y radio de la "bola" que forma el personaje encogido (se miden al crearlo)
+var _fase := randf() * TAU
+var _vel_anterior := Vector3.ZERO
+
+# Muelles de los brazos (cuelgan y se balancean con inercia). Índice 0 = izquierdo, 1 = derecho.
+var _bx := [0.0, 0.0]
+var _bvx := [0.0, 0.0]
+var _bz := [0.0, 0.0]
+var _bvz := [0.0, 0.0]
+var _ax := [0.0, 0.0]
+var _avx := [0.0, 0.0]
+
+# Muñeco de trapo y saco
+var _trapo: RigidBody3D
+var _saco: Node3D
+
+# IA
+var _t_ia := 0.0
+var _dir_ia := Vector3.ZERO
+var _recarga_ia := 1.0
+
+# Voltereta: centro y radio de la "bola" del personaje encogido (se miden al crearlo)
 var _raiz_bola := Vector3.ZERO
 var _radio_bola := 0.6
+var _muestras: Array = []
 const ESCALA_BOLA := Vector3(0.88, 0.84, 0.88)
-var _muestras: Array = []   # [MeshInstance3D, PackedVector3Array] con unos pocos vértices de cada pieza
+
+static var _material_fantasma: ShaderMaterial
 
 
 func _ready() -> void:
-	collision_layer = Estilo.CAPA_PERSONAJES
-	collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS
+	_configurar_colision(Estado.DESPIERTO)
 	floor_snap_length = 0.3
 	var forma := CollisionShape3D.new()
 	var capsula := CapsuleShape3D.new()
@@ -87,16 +137,29 @@ func _ready() -> void:
 	_modelo.rotation.y = _orientacion
 	_origen = global_position
 	if es_muneco and mostrar_etiqueta:
-		_etiqueta_sueno = Label3D.new()
-		_etiqueta_sueno.position.y = 2.45
-		_etiqueta_sueno.font = Estilo.fuente_texto(true)
-		_etiqueta_sueno.font_size = 44
-		_etiqueta_sueno.outline_size = 14
-		_etiqueta_sueno.outline_modulate = Color(0.12, 0.09, 0.17)
-		_etiqueta_sueno.pixel_size = 0.006
-		_etiqueta_sueno.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		add_child(_etiqueta_sueno)
-		_actualizar_etiqueta()
+		_etiqueta = Label3D.new()
+		_etiqueta.position.y = 2.45
+		_etiqueta.font = Estilo.fuente_texto(true)
+		_etiqueta.font_size = 44
+		_etiqueta.outline_size = 14
+		_etiqueta.outline_modulate = Color(0.12, 0.09, 0.17)
+		_etiqueta.pixel_size = 0.006
+		_etiqueta.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		add_child(_etiqueta)
+	_actualizar_etiqueta()
+
+
+func _configurar_colision(e: int) -> void:
+	match e:
+		Estado.SONAMBULO:
+			collision_layer = Estilo.CAPA_SONAMBULOS
+			collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_OBJETOS
+		Estado.DORMIDO:
+			collision_layer = 0
+			collision_mask = Estilo.CAPA_MUNDO
+		_:
+			collision_layer = Estilo.CAPA_PERSONAJES
+			collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS
 
 
 # ---------------------------------------------------------------- modelo
@@ -118,28 +181,68 @@ func _construir_modelo() -> void:
 	_cabeza = _pieza(_cuerpo, m["cabeza"], Vector3(0, 0.62, 0))
 	_brazo_izq = _pieza(_cuerpo, m["brazo_izq"], Vector3(-0.29, 0.25, 0))
 	_brazo_der = _pieza(_cuerpo, m["brazo_der"], Vector3(0.29, 0.25, 0))
+	_ante_izq = _pieza(_brazo_izq, m["antebrazo_izq"], Vector3(0, ModelosPersonajes.CODO, 0))
+	_ante_der = _pieza(_brazo_der, m["antebrazo_der"], Vector3(0, ModelosPersonajes.CODO, 0))
 	_mano = Node3D.new()
-	_mano.position = Vector3(0, -0.55, -0.02)
+	_mano.position = Vector3(0, -0.3, -0.02)
 	_mano.rotation.x = PI * 0.8
-	_brazo_der.add_child(_mano)
+	_ante_der.add_child(_mano)
 	_calibrar_voltereta()
 	equipar(arma)
+
+	# Estrellitas del grogui
+	_estrellas = Node3D.new()
+	_estrellas.position = Vector3(0, 0.5, 0)
+	_estrellas.visible = false
+	_cabeza.add_child(_estrellas)
+	var c := Constructor.new()
+	c.cilindro(Vector3.ZERO, 0.08, 0.03, Color(1.0, 0.88, 0.3), Constructor.Patron.LISO, 0.01, 5, Vector3(PI * 0.5, 0, 0))
+	var estrella := c.malla()
+	for k in 3:
+		var mi := MeshInstance3D.new()
+		mi.mesh = estrella
+		var a := TAU * k / 3.0
+		mi.position = Vector3(cos(a) * 0.38, 0, sin(a) * 0.38)
+		_estrellas.add_child(mi)
+
+
+func _pieza(padre: Node3D, malla: Mesh, pos: Vector3) -> Node3D:
+	var pivote := Node3D.new()
+	pivote.position = pos
+	padre.add_child(pivote)
+	var mi := MeshInstance3D.new()
+	mi.mesh = malla
+	pivote.add_child(mi)
+	return pivote
+
+
+## Pone en la mano el arma o el objeto indicado ("" = manos vacías).
+func equipar(id: String) -> void:
+	arma = id
+	if _arma_malla:
+		_arma_malla.queue_free()
+		_arma_malla = null
+	if id == "" or _mano == null:
+		return
+	_arma_malla = MeshInstance3D.new()
+	_arma_malla.mesh = ModelosObjetos.malla(id)
+	_mano.add_child(_arma_malla)
 
 
 ## Postura encogida de la voltereta (encogido de 0 a 1).
 func _postura_bola(encogido: float) -> void:
-	_cuerpo.rotation.x = lerpf(0.0, -0.95, encogido)
-	_cabeza.rotation.x = lerpf(0.0, -0.6, encogido)
-	_pierna_izq.rotation.x = lerpf(0.0, 2.0, encogido)
-	_pierna_der.rotation.x = lerpf(0.0, 2.0, encogido)
-	_brazo_der.rotation.x = lerpf(0.3, 1.7, encogido)
-	_brazo_izq.rotation.x = lerpf(0.3, 1.7, encogido)
-	_brazo_der.rotation.z = 0.15
-	_brazo_izq.rotation.z = -0.15
+	_cuerpo.rotation = Vector3(lerpf(0.0, -0.95, encogido), 0, 0)
+	_cabeza.rotation = Vector3(lerpf(0.0, -0.6, encogido), 0, 0)
+	_pierna_izq.rotation = Vector3(lerpf(0.0, 2.0, encogido), 0, 0)
+	_pierna_der.rotation = Vector3(lerpf(0.0, 2.0, encogido), 0, 0)
+	_brazo_der.rotation = Vector3(lerpf(0.3, 1.5, encogido), 0, 0.15)
+	_brazo_izq.rotation = Vector3(lerpf(0.3, 1.5, encogido), 0, -0.15)
+	_ante_der.rotation = Vector3(lerpf(0.2, 1.3, encogido), 0, 0)
+	_ante_izq.rotation = Vector3(lerpf(0.2, 1.3, encogido), 0, 0)
 
 
 ## Mide el modelo encogido: dónde queda su centro y qué radio tiene al girar sobre X.
-## Así la voltereta rueda sobre ese centro y nunca atraviesa el suelo, lleve el gorro que lleve.
+## Así la voltereta rueda sobre ese centro y nunca atraviesa el suelo.
 func _calibrar_voltereta() -> void:
 	_postura_bola(1.0)
 	_rodar.position = Vector3(0, ALTURA_PIVOTE, 0)
@@ -173,77 +276,103 @@ func _calibrar_voltereta() -> void:
 	_radio_bola = radio + 0.01
 	_raiz_bola = -(centro - _rodar.position) / ESCALA_BOLA
 	_raiz_bola.x = 0.0
-	# Volver a la postura normal
 	_postura_bola(0.0)
 	_rodar.scale = Vector3.ONE
 	_raiz.position = Vector3(0, -ALTURA_PIVOTE, 0)
 
 
-func _pieza(padre: Node3D, malla: Mesh, pos: Vector3) -> Node3D:
-	var pivote := Node3D.new()
-	pivote.position = pos
-	padre.add_child(pivote)
-	var mi := MeshInstance3D.new()
-	mi.mesh = malla
-	pivote.add_child(mi)
-	return pivote
-
-
-## Pone en la mano el arma o el objeto indicado ("" = manos vacías).
-func equipar(id: String) -> void:
-	arma = id
-	if _arma_malla:
-		_arma_malla.queue_free()
-		_arma_malla = null
-	if id == "" or _mano == null:
-		return
-	_arma_malla = MeshInstance3D.new()
-	_arma_malla.mesh = ModelosObjetos.malla(id)
-	_mano.add_child(_arma_malla)
-
-
 # ---------------------------------------------------------------- lógica
 
 func _physics_process(delta: float) -> void:
+	_t_estado += delta
 	_recarga_volteretta = maxf(_recarga_volteretta - delta, 0.0)
+	_recarga_ronquido = maxf(_recarga_ronquido - delta, 0.0)
 	_t_aturdido = maxf(_t_aturdido - delta, 0.0)
+	_t_sin_golpes += delta
 
-	if _t_dormido > 0.0:
-		_t_dormido -= delta
-		if _t_dormido <= 0.0:
-			_despertar()
+	if estado == Estado.DORMIDO:
+		_proceso_dormido()
+		return
+
+	# Recuperar sueño poco a poco si nadie te pega
+	if estado == Estado.DESPIERTO and _t_sin_golpes > ESPERA_RECUPERAR and sueno > 0.0:
+		sueno = maxf(sueno - RECUPERACION * delta, 0.0)
+		_actualizar_etiqueta()
+
+	if estado == Estado.GROGUI:
+		_t_grogui -= delta
+		if _t_grogui <= 0.0:
+			_salir_de_grogui()
+
+	# Los rivales de práctica vuelven a estar despiertos al rato
+	if estado == Estado.SONAMBULO and es_muneco and _t_estado > VUELTA_BOT:
+		revivir(true)
+		return
 
 	var en_suelo := is_on_floor()
 	if not en_suelo:
-		velocity += get_gravity() * delta * (GRAVEDAD_CAIDA if velocity.y < 0.0 else 1.0)
+		var g := get_gravity() * (GRAVEDAD_CAIDA if velocity.y < 0.0 else 1.0)
+		if estado == Estado.SONAMBULO:
+			g *= 0.4
+		velocity += g * delta
 
+	# Decidir qué quiere hacer (jugador o IA)
 	var dir := Vector3.ZERO
-	if not es_muneco and _t_dormido <= 0.0:
+	var quiere_atacar := false
+	var quiere_saltar := false
+	var quiere_rodar := false
+	if not es_muneco:
 		dir = _direccion_entrada()
-		if Input.is_action_just_pressed("saltar") and en_suelo and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
-			velocity.y = FUERZA_SALTO
-			_estirar(Vector3(0.85, 1.2, 0.85))
-		if Input.is_action_just_pressed("esquivar") and en_suelo and _recarga_volteretta <= 0.0 and _t_volteretta <= 0.0:
-			_empezar_volteretta(dir)
-		if Input.is_action_just_pressed("atacar") and _t_ataque <= 0.0 and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
-			_empezar_ataque()
+		quiere_atacar = Input.is_action_just_pressed("atacar")
+		quiere_saltar = Input.is_action_just_pressed("saltar")
+		quiere_rodar = Input.is_action_just_pressed("esquivar")
+	else:
+		var decision := _pensar(delta)
+		dir = decision[0]
+		quiere_atacar = decision[1]
+
+	var factor := 1.0
+	match estado:
+		Estado.GROGUI:
+			factor = VEL_GROGUI
+			if quiere_atacar:
+				_t_grogui -= DESPIERTA_POR_TOQUE
+				_estirar(Vector3(1.1, 0.92, 1.1))
+			quiere_atacar = false
+			quiere_saltar = false
+			quiere_rodar = false
+		Estado.SONAMBULO:
+			factor = VEL_SONAMBULO
+			if quiere_atacar:
+				roncar()
+			quiere_atacar = false
+			quiere_saltar = false
+			quiere_rodar = false
+
+	if quiere_saltar and en_suelo and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
+		velocity.y = FUERZA_SALTO
+		_estirar(Vector3(0.85, 1.2, 0.85))
+	if quiere_rodar and en_suelo and _recarga_volteretta <= 0.0 and _t_volteretta <= 0.0:
+		_empezar_volteretta(dir)
+	if quiere_atacar:
+		atacar()
 
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	if _t_volteretta > 0.0:
 		_t_volteretta -= delta
-		# Arranca rápido y frena al final, como una voltereta de verdad
 		var p := 1.0 - _t_volteretta / DUR_VOLTERETA
 		horizontal = _dir_volteretta * VEL_VOLTERETA * lerpf(1.15, 0.35, p)
-	elif _t_aturdido > 0.0 or _t_dormido > 0.0:
+	elif _t_aturdido > 0.0:
 		horizontal = horizontal.move_toward(Vector3.ZERO, FRENADO * 0.5 * delta)
 	else:
-		var objetivo := dir * VELOCIDAD
+		var objetivo := dir * VELOCIDAD * factor
 		if _t_ataque > 0.0:
-			objetivo *= 0.45
+			objetivo *= 0.35
 		var acel := (ACELERACION if dir != Vector3.ZERO else FRENADO) * (1.0 if en_suelo else CONTROL_AIRE)
 		horizontal = horizontal.move_toward(objetivo, acel * delta)
 		if dir.length() > 0.1 and _t_ataque <= 0.0:
-			_orientacion = lerp_angle(_orientacion, atan2(-dir.x, -dir.z), 1.0 - exp(-14.0 * delta))
+			var giro := 14.0 if estado == Estado.DESPIERTO else 5.0
+			_orientacion = lerp_angle(_orientacion, atan2(-dir.x, -dir.z), 1.0 - exp(-giro * delta))
 
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
@@ -253,7 +382,12 @@ func _physics_process(delta: float) -> void:
 
 	if _t_ataque > 0.0:
 		_t_ataque -= delta
-		if not _impacto_hecho and _t_ataque <= DUR_ATAQUE - MOMENTO_IMPACTO:
+		var transcurrido := DUR_ATAQUE - _t_ataque
+		if not _embestida_hecha and transcurrido >= DUR_ATAQUE * 0.36:
+			# Paso adelante al soltar el golpe: le da peso
+			_embestida_hecha = true
+			velocity += direccion_frente() * 2.6
+		if not _impacto_hecho and transcurrido >= MOMENTO_IMPACTO:
 			_impacto_hecho = true
 			_resolver_impacto()
 
@@ -262,6 +396,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 
 	_animar(delta, en_suelo)
+	_vel_anterior = velocity
 
 
 func _direccion_entrada() -> Vector3:
@@ -281,6 +416,34 @@ func mirar_hacia(punto: Vector3) -> void:
 	_orientacion = atan2(-hacia.x, -hacia.z)
 
 
+## Punto que sigue la cámara (el muñeco de trapo mientras vuela).
+func punto_camara() -> Vector3:
+	if _trapo and is_instance_valid(_trapo):
+		return _trapo.global_position
+	return global_position
+
+
+func esta_rodando() -> bool:
+	return _t_volteretta > 0.0
+
+
+func esta_dormido() -> bool:
+	return estado == Estado.DORMIDO
+
+
+## Despierto o grogui: se le puede golpear para sumar sueño.
+func esta_en_juego() -> bool:
+	return estado == Estado.DESPIERTO or estado == Estado.GROGUI
+
+
+func fraccion_grogui() -> float:
+	return clampf(_t_grogui / DUR_GROGUI, 0.0, 1.0)
+
+
+func fraccion_ronquido() -> float:
+	return 1.0 - _recarga_ronquido / RECARGA_RONQUIDO
+
+
 func _empezar_volteretta(dir: Vector3) -> void:
 	_dir_volteretta = dir.normalized() if dir.length() > 0.1 else direccion_frente()
 	_orientacion = atan2(-_dir_volteretta.x, -_dir_volteretta.z)
@@ -289,26 +452,21 @@ func _empezar_volteretta(dir: Vector3) -> void:
 	_t_ataque = 0.0
 
 
-func esta_rodando() -> bool:
-	return _t_volteretta > 0.0
-
-
 func atacar() -> void:
-	if _t_ataque <= 0.0 and _t_volteretta <= 0.0 and _t_aturdido <= 0.0 and _t_dormido <= 0.0:
-		_empezar_ataque()
-
-
-func _empezar_ataque() -> void:
-	_t_ataque = DUR_ATAQUE
-	_impacto_hecho = false
-	var rival := _buscar_rival()
-	if rival:
-		mirar_hacia(rival.global_position)
+	if estado != Estado.DESPIERTO:
+		return
+	if _t_ataque <= 0.0 and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
+		_t_ataque = DUR_ATAQUE
+		_impacto_hecho = false
+		_embestida_hecha = false
+		var rival := _buscar_rival()
+		if rival:
+			mirar_hacia(rival.global_position)
 
 
 ## Rival al que orientar el golpe: el fijado o el más cercano delante.
 func _buscar_rival() -> Personaje:
-	if objetivo_fijado and is_instance_valid(objetivo_fijado) \
+	if objetivo_fijado and is_instance_valid(objetivo_fijado) and objetivo_fijado.esta_en_juego() \
 			and objetivo_fijado.global_position.distance_to(global_position) < RADIO_AUTOAPUNTADO * 1.5:
 		return objetivo_fijado
 	var mejor: Personaje = null
@@ -316,7 +474,7 @@ func _buscar_rival() -> Personaje:
 	var frente := direccion_frente()
 	for n in get_tree().get_nodes_in_group("personajes"):
 		var p := n as Personaje
-		if p == null or p == self or p.esta_dormido():
+		if p == null or p == self or not p.esta_en_juego():
 			continue
 		var hacia := p.global_position - global_position
 		hacia.y = 0.0
@@ -343,7 +501,7 @@ func _resolver_impacto() -> void:
 	esfera.radius = 0.85
 	consulta.shape = esfera
 	consulta.transform = Transform3D(Basis(), centro)
-	consulta.collision_mask = Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS
+	consulta.collision_mask = Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS | Estilo.CAPA_SONAMBULOS
 	consulta.exclude = [get_rid()]
 	var acerto := false
 	for r in get_world_3d().direct_space_state.intersect_shape(consulta, 16):
@@ -359,53 +517,328 @@ func _resolver_impacto() -> void:
 		Estilo.onomatopeya(get_parent(), centro + Vector3(0, 0.6, 0), ["¡WHAM!", "¡PUM!", "¡PLOF!", "¡ZAS!"].pick_random())
 
 
-func recibir_golpe(atacante: Personaje, empuje: Vector3, sueno_extra: float) -> void:
-	if _t_dormido > 0.0 or _t_volteretta > 0.0:
+# ---------------------------------------------------------------- sueño y estados
+
+func recibir_golpe(_atacante: Personaje, empuje: Vector3, sueno_extra: float) -> void:
+	if estado == Estado.DORMIDO or _t_volteretta > 0.0:
+		return
+	if estado == Estado.SONAMBULO:
+		# A un sonámbulo el almohadazo solo lo aparta
+		velocity = Vector3(empuje.x, 1.5, empuje.z) * 1.2
+		_t_aturdido = 0.3
+		return
+	if estado == Estado.GROGUI:
+		_dormir(empuje)
 		return
 	velocity = Vector3(empuje.x, maxf(velocity.y, empuje.y), empuje.z)
 	_t_aturdido = 0.35
 	_t_ataque = 0.0
-	sueno = minf(sueno + sueno_extra, 100.0)
 	_estirar(Vector3(1.25, 0.8, 1.25))
-	golpeado.emit(atacante)
-	if sueno >= 100.0:
-		_dormir()
+	# El golpe sacude los brazos
+	_bvx[0] += randf_range(-8, 8)
+	_bvx[1] += randf_range(-8, 8)
+	_sumar_sueno(sueno_extra)
+
+
+## Sueño que no viene de un almohadazo (ronquidos, objetos lanzados...).
+func recibir_sueno(cantidad: float) -> void:
+	if estado == Estado.GROGUI:
+		_dormir(Vector3(randf_range(-1, 1), 1.0, randf_range(-1, 1)) * 2.0)
+		return
+	if estado != Estado.DESPIERTO:
+		return
+	_estirar(Vector3(1.1, 0.9, 1.1))
+	_sumar_sueno(cantidad)
+
+
+func _sumar_sueno(cantidad: float) -> void:
+	sueno = minf(sueno + cantidad, SUENO_MAX)
+	_t_sin_golpes = 0.0
+	if sueno >= SUENO_MAX:
+		_entrar_grogui()
 	_actualizar_etiqueta()
 
 
-func esta_dormido() -> bool:
-	return _t_dormido > 0.0
+func _cambiar_estado(e: int) -> void:
+	estado = e
+	_t_estado = 0.0
+	_configurar_colision(e)
+	_estrellas.visible = e == Estado.GROGUI
+	_actualizar_etiqueta()
+	estado_cambiado.emit(e)
 
 
-func _dormir() -> void:
-	# Fase 2: el muñeco de práctica cae 3 s y se levanta. El Grogui y los sacos llegan en la fase 3.
-	_t_dormido = 3.0
-	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "Zzz...", Color(0.7, 0.85, 1.0))
+func _entrar_grogui() -> void:
+	_t_grogui = DUR_GROGUI
+	_t_ataque = 0.0
+	_cambiar_estado(Estado.GROGUI)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡GROGUI!", Color(1.0, 0.75, 0.3))
 
 
-func _despertar() -> void:
+func _salir_de_grogui() -> void:
+	sueno = SUENO_TRAS_GROGUI
+	_t_sin_golpes = 0.0
+	_cambiar_estado(Estado.DESPIERTO)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡DESPIERTO!", Color(0.6, 1.0, 0.6))
+
+
+## Se duerme: sale volando como un muñeco de trapo.
+func _dormir(empuje: Vector3) -> void:
+	_cambiar_estado(Estado.DORMIDO)
+	sueno = SUENO_MAX
+	velocity = Vector3.ZERO
+	_t_ataque = 0.0
+	_t_volteretta = 0.0
+	objetivo_fijado = null
+	_trapo = RigidBody3D.new()
+	_trapo.collision_layer = Estilo.CAPA_OBJETOS
+	_trapo.collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_OBJETOS
+	_trapo.mass = 1.0
+	var fisica := PhysicsMaterial.new()
+	fisica.bounce = 0.35
+	fisica.friction = 0.9
+	_trapo.physics_material_override = fisica
+	_trapo.angular_damp = 1.5
+	var forma := CollisionShape3D.new()
+	var esfera := SphereShape3D.new()
+	esfera.radius = 0.5
+	forma.shape = esfera
+	forma.position.y = 0.8
+	_trapo.add_child(forma)
+	get_parent().add_child(_trapo)
+	_trapo.global_position = global_position
+	_modelo.reparent(_trapo)
+	_postura_trapo()
+	var h := Vector3(empuje.x, 0, empuje.z)
+	_trapo.linear_velocity = h * 1.3 + Vector3(0, 4.5, 0)
+	_trapo.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-3, 3), randf_range(-6, 6))
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡KO!", Color(1.0, 0.5, 0.5))
+
+
+func _postura_trapo() -> void:
+	_rodar.rotation = Vector3.ZERO
+	_rodar.position.y = ALTURA_PIVOTE
+	_rodar.scale = Vector3.ONE
+	_raiz.position = Vector3(0, -ALTURA_PIVOTE, 0)
+	_cuerpo.rotation = Vector3(0.3, 0, 0)
+	_cabeza.rotation = Vector3(0.5, 0, 0.3)
+	_brazo_izq.rotation = Vector3(0.4, 0, -1.3)
+	_brazo_der.rotation = Vector3(0.6, 0, 1.2)
+	_ante_izq.rotation = Vector3(0.6, 0, 0)
+	_ante_der.rotation = Vector3(0.4, 0, 0)
+	_pierna_izq.rotation = Vector3(0.5, 0, -0.4)
+	_pierna_der.rotation = Vector3(-0.2, 0, 0.35)
+	_mano.visible = false
+	_estrellas.visible = false
+
+
+func _proceso_dormido() -> void:
+	if _trapo and is_instance_valid(_trapo):
+		# Cuando el muñeco de trapo se para (o pasa un rato), ¡puf!, al saco
+		var parado := _trapo.linear_velocity.length() < 0.4 and _t_estado > 0.7
+		if parado or _t_estado > 2.2:
+			_al_saco()
+	elif _t_estado > 1.6 and _saco:
+		_hacerse_sonambulo()
+
+
+func _al_saco() -> void:
+	var donde := _trapo.global_position
+	var suelo_y := 0.0
+	var rayo := PhysicsRayQueryParameters3D.create(donde + Vector3(0, 1.0, 0), donde + Vector3(0, -4.0, 0), Estilo.CAPA_MUNDO)
+	var r := get_world_3d().direct_space_state.intersect_ray(rayo)
+	if r:
+		suelo_y = (r["position"] as Vector3).y
+	donde.y = suelo_y
+	_modelo.reparent(self)
+	_modelo.transform = Transform3D(Basis(Vector3.UP, _orientacion), Vector3.ZERO)
+	_modelo.visible = false
+	_trapo.queue_free()
+	_trapo = null
+	global_position = donde + Vector3(0, 0.05, 0)
+	_t_estado = 0.0
+	_saco = _crear_saco()
+	get_parent().add_child(_saco)
+	_saco.global_position = donde
+	_saco.rotation.y = randf() * TAU
+	Estilo.plumas(get_parent(), donde + Vector3(0, 0.4, 0))
+	Estilo.onomatopeya(get_parent(), donde + Vector3(0, 1.0, 0), "¡PUF!", Color(0.85, 0.9, 1.0))
+
+
+## Saco de dormir con la cabeza del personaje asomando y unas Z que suben.
+func _crear_saco() -> Node3D:
+	var s := Node3D.new()
+	s.name = "Saco_" + nombre.validate_node_name()
+	var mi := MeshInstance3D.new()
+	mi.mesh = ModelosObjetos.malla("saco")
+	s.add_child(mi)
+	var cabeza := MeshInstance3D.new()
+	cabeza.mesh = ModelosPersonajes.mallas(skin)["cabeza"]
+	cabeza.position = Vector3(0, 0.38, -0.5)
+	cabeza.rotation = Vector3(1.25, 0, 0)
+	cabeza.scale = Vector3.ONE * 0.9
+	s.add_child(cabeza)
+	var zzz := Label3D.new()
+	zzz.text = "Zzz"
+	zzz.font = Estilo.fuente_titulo()
+	zzz.font_size = 72
+	zzz.outline_size = 18
+	zzz.modulate = Color(0.8, 0.88, 1.0)
+	zzz.outline_modulate = Color(0.12, 0.09, 0.17)
+	zzz.pixel_size = 0.006
+	zzz.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	zzz.position = Vector3(0.2, 1.0, -0.5)
+	s.add_child(zzz)
+	var t := zzz.create_tween().set_loops()
+	t.tween_property(zzz, "position:y", 1.35, 1.3).set_trans(Tween.TRANS_SINE)
+	t.tween_property(zzz, "position:y", 1.0, 1.3).set_trans(Tween.TRANS_SINE)
+	return s
+
+
+func _hacerse_sonambulo() -> void:
+	_cambiar_estado(Estado.SONAMBULO)
+	sueno = SUENO_MAX
+	_recarga_ronquido = 3.0
+	_modelo.visible = true
+	_mano.visible = false
+	_aplicar_fantasma(true)
+	velocity = Vector3(0, 2.0, 0)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "Uuuh...", Color(0.75, 0.85, 1.0))
+
+
+func _aplicar_fantasma(activar: bool) -> void:
+	if _material_fantasma == null:
+		_material_fantasma = ShaderMaterial.new()
+		_material_fantasma.shader = load("res://shaders/fantasma.gdshader")
+	for mi in _modelo.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_override = _material_fantasma if activar else null
+
+
+## Vuelve a estar despierto (para probar). en_origen: vuelve a su punto de salida.
+func revivir(en_origen := false) -> void:
+	if _trapo and is_instance_valid(_trapo):
+		_modelo.reparent(self)
+		_trapo.queue_free()
+		_trapo = null
+	if _saco and is_instance_valid(_saco):
+		_saco.queue_free()
+	_saco = null
+	_aplicar_fantasma(false)
+	_modelo.transform = Transform3D(Basis(Vector3.UP, _orientacion), Vector3.ZERO)
+	_modelo.visible = true
+	_mano.visible = true
 	sueno = 0.0
-	_t_dormido = 0.0
-	_actualizar_etiqueta()
+	velocity = Vector3.ZERO
+	if en_origen:
+		global_position = _origen
+	_cambiar_estado(Estado.DESPIERTO)
+
+
+## Ronquido del sonámbulo: un cono de Z delante que da sueño a los despiertos.
+func roncar() -> void:
+	if estado != Estado.SONAMBULO or _recarga_ronquido > 0.0:
+		return
+	_recarga_ronquido = RECARGA_RONQUIDO
+	var frente := direccion_frente()
+	for n in get_tree().get_nodes_in_group("personajes"):
+		var p := n as Personaje
+		if p == null or p == self or not p.esta_en_juego():
+			continue
+		var hacia := p.global_position - global_position
+		hacia.y = 0.0
+		var d := hacia.length()
+		if d < ALCANCE_RONQUIDO and (d < 0.6 or frente.dot(hacia / d) > 0.6):
+			p.recibir_sueno(SUENO_RONQUIDO)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.0, 0) + frente * 0.5, "¡RONC!", Color(0.7, 0.8, 1.0))
+	for k in 5:
+		var z := Label3D.new()
+		z.text = "Z"
+		z.font = Estilo.fuente_titulo()
+		z.font_size = 90
+		z.outline_size = 20
+		z.modulate = Color(0.7, 0.82, 1.0)
+		z.outline_modulate = Color(0.12, 0.09, 0.17)
+		z.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		z.pixel_size = 0.006
+		get_parent().add_child(z)
+		var inicio := global_position + Vector3(0, 1.6, 0) + frente * 0.4
+		z.global_position = inicio
+		var lado := frente.cross(Vector3.UP) * randf_range(-1.2, 1.2)
+		var t := z.create_tween().set_parallel(true)
+		t.tween_property(z, "global_position", inicio + frente * ALCANCE_RONQUIDO + lado + Vector3(0, randf_range(-0.4, 0.6), 0), 0.9).set_delay(k * 0.06)
+		t.tween_property(z, "modulate:a", 0.0, 0.4).set_delay(0.5 + k * 0.06)
+		t.tween_property(z, "outline_modulate:a", 0.0, 0.4).set_delay(0.5 + k * 0.06)
+		t.chain().tween_callback(z.queue_free)
 
 
 func _actualizar_etiqueta() -> void:
-	if _etiqueta_sueno == null:
+	if _etiqueta == null:
 		return
-	_etiqueta_sueno.visible = sueno > 0.0 or esta_dormido()
-	_etiqueta_sueno.text = "Zzz" if esta_dormido() else "Sueño %d" % int(sueno)
-	_etiqueta_sueno.modulate = Color(1, 1, 1).lerp(Color(0.6, 0.65, 1.0), sueno / 100.0)
+	match estado:
+		Estado.GROGUI:
+			_etiqueta.text = "¡GROGUI!"
+			_etiqueta.modulate = Color(1.0, 0.75, 0.3)
+			_etiqueta.visible = true
+		Estado.DORMIDO:
+			_etiqueta.visible = false
+		Estado.SONAMBULO:
+			_etiqueta.text = "Sonámbulo"
+			_etiqueta.modulate = Color(0.75, 0.85, 1.0)
+			_etiqueta.visible = true
+		_:
+			_etiqueta.visible = sueno > 0.5 or ia != ""
+			_etiqueta.text = ("%s · " % nombre if ia != "" else "") + "Sueño %d" % int(sueno)
+			_etiqueta.modulate = Color(1, 1, 1).lerp(Color(0.6, 0.65, 1.0), sueno / SUENO_MAX)
 
 
 func _empujar_objetos(vel_previa: Vector3) -> void:
 	var rapidez := maxf(Vector2(vel_previa.x, vel_previa.z).length(), 1.0)
+	var fuerza := 0.5 if estado == Estado.SONAMBULO else 0.08
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
 		var cuerpo := col.get_collider() as RigidBody3D
 		if cuerpo:
 			var n := -col.get_normal()
 			n.y = 0.0
-			cuerpo.apply_central_impulse(n * rapidez * 0.08 * cuerpo.mass)
+			if estado == Estado.SONAMBULO:
+				# Los sonámbulos lanzan las cosas: si dan a alguien despierto, le entra sueño
+				n.y = 0.35
+				cuerpo.set_meta("lanzado_por", self)
+				cuerpo.set_meta("lanzado_en", Time.get_ticks_msec())
+			cuerpo.apply_central_impulse(n * rapidez * fuerza * cuerpo.mass)
+
+
+# ---------------------------------------------------------------- IA
+
+## Devuelve [dirección, quiere_atacar] para los personajes que no controla el jugador.
+func _pensar(delta: float) -> Array:
+	_recarga_ia = maxf(_recarga_ia - delta, 0.0)
+	if estado == Estado.SONAMBULO:
+		# Los sonámbulos de la IA deambulan despacio
+		_t_ia -= delta
+		if _t_ia <= 0.0:
+			_t_ia = randf_range(1.5, 3.5)
+			var a := randf() * TAU
+			_dir_ia = Vector3(cos(a), 0, sin(a)) * randf_range(0.0, 0.6)
+		return [_dir_ia, false]
+	if ia != "sparring" or estado != Estado.DESPIERTO:
+		return [Vector3.ZERO, false]
+	# Sparring: va muy despacio hacia el objetivo y le da almohadazos
+	if objetivo_ia == null or not is_instance_valid(objetivo_ia) or not objetivo_ia.esta_en_juego():
+		return [Vector3.ZERO, false]
+	var hacia := objetivo_ia.global_position - global_position
+	hacia.y = 0.0
+	var d := hacia.length()
+	if d < 0.01:
+		return [Vector3.ZERO, false]
+	if d < 1.7:
+		mirar_hacia(objetivo_ia.global_position)
+		var atacar_ahora := false
+		if _recarga_ia <= 0.0 and _t_ataque <= 0.0:
+			_recarga_ia = 1.8
+			atacar_ahora = true
+		return [Vector3.ZERO, atacar_ahora]
+	return [hacia / d * 0.22, false]
 
 
 # ---------------------------------------------------------------- animación
@@ -416,7 +849,7 @@ func _estirar(escala: Vector3) -> void:
 	t.tween_property(_cuerpo, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 
 
-## Punto más bajo del modelo (lo usan las pruebas de la voltereta).
+## Punto más bajo del modelo visible (lo usan las pruebas de la voltereta).
 func punto_mas_bajo() -> float:
 	var minimo := INF
 	for mi in _modelo.find_children("*", "MeshInstance3D", true, false):
@@ -431,26 +864,29 @@ func punto_mas_bajo() -> float:
 	return minimo - global_position.y
 
 
+static func _suave(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
+
+
+## Muelle amortiguado: devuelve [posición, velocidad].
+static func _muelle(x: float, v: float, objetivo: float, rigidez: float, amort: float, delta: float) -> Array:
+	v += ((objetivo - x) * rigidez - v * amort) * delta
+	x += v * delta
+	return [x, v]
+
+
 func _animar(delta: float, en_suelo: bool) -> void:
 	_modelo.rotation.y = _orientacion
 	var vel_h := Vector2(velocity.x, velocity.z).length()
-	var suave := 1.0 - exp(-16.0 * delta)
+	var suave := 1.0 - exp(-12.0 * delta)
 	var ahora := Time.get_ticks_msec() * 0.001
-
-	# Dormido: tumbado boca arriba
-	if _t_dormido > 0.0:
-		_rodar.rotation.x = lerpf(_rodar.rotation.x, PI * 0.5, suave)
-		_rodar.position.y = lerpf(_rodar.position.y, 0.32, suave)
-		_brazos_a(0.2, 0.2, 0.9, suave)
-		return
 
 	# Voltereta: se encoge en bola, gira sobre el centro del cuerpo y se levanta
 	if _t_volteretta > 0.0:
 		var p := 1.0 - _t_volteretta / DUR_VOLTERETA
-		# Se encoge antes de girar y solo se estira cuando ya ha dado la vuelta entera
 		var encogido := clampf(minf(p / 0.12, (1.0 - p) / 0.15), 0.0, 1.0)
-		var giro := clampf((p - 0.12) / 0.73, 0.0, 1.0)
-		giro = giro * giro * (3.0 - 2.0 * giro)
+		var giro := _suave(clampf((p - 0.12) / 0.73, 0.0, 1.0))
 		_rodar.rotation.x = -TAU * giro
 		_rodar.position.y = lerpf(ALTURA_PIVOTE, _radio_bola, encogido)
 		_rodar.scale = Vector3.ONE.lerp(ESCALA_BOLA, encogido)
@@ -458,55 +894,176 @@ func _animar(delta: float, en_suelo: bool) -> void:
 		_postura_bola(encogido)
 		_mano.visible = false
 		_no_atravesar_suelo()
+		_copiar_brazos_a_muelles()
 		return
-	_mano.visible = true
+	if estado != Estado.SONAMBULO:
+		_mano.visible = true
 	_rodar.rotation.x = lerpf(wrapf(_rodar.rotation.x, -PI, PI), 0.0, suave)
-	_rodar.position.y = lerpf(_rodar.position.y, ALTURA_PIVOTE, suave)
 	_rodar.scale = _rodar.scale.lerp(Vector3.ONE, suave)
 	_raiz.position = _raiz.position.lerp(Vector3(0, -ALTURA_PIVOTE, 0), suave)
-	_cabeza.rotation.x = lerpf(_cabeza.rotation.x, 0.0, suave)
 
-	# Pasos
 	var marcha := clampf(vel_h / VELOCIDAD, 0.0, 1.0)
 	if en_suelo and vel_h > 0.3:
-		_t_paso += delta * (6.0 + vel_h * 1.4)
+		_t_paso += delta * (4.6 + vel_h * 1.15)
 	else:
 		_t_paso = lerpf(_t_paso, roundf(_t_paso / PI) * PI, suave)
-	var balanceo := sin(_t_paso) * marcha
-	if en_suelo:
-		_pierna_izq.rotation.x = lerpf(_pierna_izq.rotation.x, balanceo * 0.8, suave * 2.0)
-		_pierna_der.rotation.x = lerpf(_pierna_der.rotation.x, -balanceo * 0.8, suave * 2.0)
-	else:
-		_pierna_izq.rotation.x = lerpf(_pierna_izq.rotation.x, 0.6, suave)
-		_pierna_der.rotation.x = lerpf(_pierna_der.rotation.x, -0.3, suave)
-	var respira := sin(ahora * 2.4 + _fase_reposo) * 0.012 * (1.0 - marcha)
-	_cuerpo.position.y = 0.95 + absf(sin(_t_paso)) * 0.06 * marcha + respira
-	_cuerpo.rotation.x = lerpf(_cuerpo.rotation.x, -0.12 * marcha, suave)
+	var paso := sin(_t_paso)
 
-	# Aturdido: se tambalea
-	if _t_aturdido > 0.0:
-		_cuerpo.rotation.z = sin(ahora * 30.0) * 0.25
-	else:
-		_cuerpo.rotation.z = lerpf(_cuerpo.rotation.z, 0.0, suave)
+	# ---- Cuerpo: encorvado hacia atrás, barriga fuera, balanceo perezoso
+	var inclinacion := 0.08 + 0.16 * marcha
+	var balanceo_z := paso * 0.09 * marcha
+	var giro_y := paso * 0.12 * marcha
+	var altura := 0.95 + absf(cos(_t_paso)) * 0.045 * marcha - 0.025 * marcha
+	var cabeza_x := -0.06 - 0.16 * marcha + sin(_t_paso * 2.0) * 0.03 * marcha
+	var cabeza_z := -balanceo_z * 0.7
+	var flotar := 0.0
+	# Cabezada de sueño cuando está quieto
+	if marcha < 0.1:
+		cabeza_x += pow(maxf(sin(ahora * 0.55 + _fase), 0.0), 10.0) * 0.4
+		altura += sin(ahora * 2.2 + _fase) * 0.01
 
-	# Almohadazo: el brazo sube por detrás de la cabeza y baja de golpe
+	var piernas := paso * 0.55 * marcha
+	var pierna_izq := piernas
+	var pierna_der := -piernas
+	if not en_suelo:
+		pierna_izq = 0.55
+		pierna_der = -0.25
+
+	# Brazos: objetivo de los muelles (cuelgan en vertical aunque el cuerpo vaya echado atrás)
+	var colgar := -inclinacion
+	var obj_bx := [colgar + paso * 0.16 * marcha, colgar - paso * 0.16 * marcha]
+	var obj_bz := [-0.07 - balanceo_z, 0.07 - balanceo_z]
+	var obj_ax := [0.12 + 0.12 * marcha, 0.12 + 0.12 * marcha]
+	var rigidez := 40.0
+	var amort := 4.5
+
+	match estado:
+		Estado.GROGUI:
+			# Se tambalea: todo flojo
+			var t := ahora * 5.0
+			balanceo_z = sin(t) * 0.28
+			inclinacion = 0.15 + sin(t * 0.7) * 0.15
+			cabeza_x = 0.2 + sin(t * 1.3) * 0.2
+			cabeza_z = -sin(t * 0.9) * 0.35
+			altura = 0.9
+			obj_bx = [colgar - 0.1, colgar + 0.15]
+			obj_bz = [-0.35 - balanceo_z, 0.35 - balanceo_z]
+			obj_ax = [0.5, 0.5]
+			rigidez = 14.0
+			amort = 2.0
+			_estrellas.rotation.y += delta * 4.0
+		Estado.SONAMBULO:
+			# Flota con los brazos estirados hacia delante y la cara hacia el cielo
+			flotar = 0.25 + sin(ahora * 2.0 + _fase) * 0.08
+			inclinacion = 0.14
+			balanceo_z = sin(ahora * 1.3 + _fase) * 0.08
+			giro_y = 0.0
+			cabeza_x = 0.25
+			cabeza_z = sin(ahora * 0.9) * 0.1
+			obj_bx = [1.45 + sin(ahora * 1.7) * 0.06, 1.45 + sin(ahora * 1.7 + 1.0) * 0.06]
+			obj_bz = [-0.12, 0.12]
+			obj_ax = [0.08, 0.08]
+			pierna_izq = 0.25 + sin(ahora * 1.6) * 0.15
+			pierna_der = 0.15 + sin(ahora * 1.6 + 1.5) * 0.15
+
+	if not en_suelo and estado == Estado.DESPIERTO:
+		obj_bx = [0.5, 0.5]
+		obj_bz = [-1.1, 1.1]
+		obj_ax = [0.6, 0.6]
+
+	# Inercia: al acelerar o frenar, los brazos se quedan atrás o se van hacia delante
+	var acel := (velocity - _vel_anterior) / maxf(delta, 0.001)
+	var acel_frente := acel.dot(direccion_frente())
+	for i in 2:
+		_bvx[i] -= acel_frente * 0.5 * delta
+
+	# ---- Almohadazo (se superpone a lo anterior)
+	var atq_cuerpo_y := 0.0
+	var atq_incl := 0.0
+	var p_ataque := 1.0 - _t_ataque / DUR_ATAQUE if _t_ataque > 0.0 else 1.0
+	const CARGA := 0.36
+	const SUELTA := 0.58
 	if _t_ataque > 0.0:
-		var p := 1.0 - _t_ataque / DUR_ATAQUE
-		var angulo: float
-		if p < 0.3:
-			angulo = lerpf(0.35, 3.6, p / 0.3)
-		elif p < 0.55:
-			angulo = lerpf(3.6, 0.5, (p - 0.3) / 0.25)
+		var p := p_ataque
+		if p < CARGA:
+			# Carga: el brazo sube y se dobla detrás de la cabeza, hombros hacia atrás
+			var k := 1.0 - pow(1.0 - p / CARGA, 3.0)
+			_bx[1] = lerpf(_bx[1], 3.0, k)
+			_bz[1] = lerpf(_bz[1], 0.5, k)
+			_ax[1] = lerpf(_ax[1], 1.9, k)
+			_bx[0] = lerpf(_bx[0], 0.9, k)
+			_bz[0] = lerpf(_bz[0], -0.35, k)
+			_ax[0] = lerpf(_ax[0], 0.7, k)
+			atq_cuerpo_y = -0.5 * k
+			atq_incl = 0.2 * k
+			cabeza_x -= 0.12 * k
+			_bvx[1] = 0.0
+			_avx[1] = 0.0
+		elif p < SUELTA:
+			# Golpe: latigazo hacia delante y abajo, la cadera gira y el cuerpo se echa encima
+			var k := pow((p - CARGA) / (SUELTA - CARGA), 1.6)
+			var k_codo := minf(k * 1.4, 1.0)
+			var bx_prev: float = _bx[1]
+			_bx[1] = lerpf(3.0, 0.3, k)
+			_bz[1] = lerpf(0.5, -0.2, k)
+			_ax[1] = lerpf(1.9, 0.0, k_codo)
+			_bvx[1] = (_bx[1] - bx_prev) / maxf(delta, 0.001)
+			_bx[0] = lerpf(0.9, -0.7, k)
+			_ax[0] = lerpf(0.7, 0.3, k)
+			atq_cuerpo_y = lerpf(-0.5, 0.55, k)
+			atq_incl = lerpf(0.2, -0.45, k)
+			cabeza_x += 0.15 * k
+			altura -= 0.05 * k
 		else:
-			angulo = lerpf(0.5, 0.35, (p - 0.55) / 0.45)
-		_brazo_der.rotation.x = angulo
-		_brazo_der.rotation.z = 0.25
-		_brazo_izq.rotation.x = lerpf(_brazo_izq.rotation.x, -0.4, suave)
-		_cuerpo.rotation.y = lerpf(0.0, -0.35, sin(p * PI))
-	else:
-		_cuerpo.rotation.y = lerpf(_cuerpo.rotation.y, 0.0, suave)
-		var abiertos := 1.0 if not en_suelo else 0.12
-		_brazos_a(balanceo * 0.6 + 0.35, -balanceo * 0.6, abiertos, suave)
+			# Recuperación: el cuerpo vuelve y los brazos caen por su peso (muelles)
+			var k := _suave((p - SUELTA) / (1.0 - SUELTA))
+			atq_cuerpo_y = lerpf(0.55, 0.0, k)
+			atq_incl = lerpf(-0.45, 0.0, k)
+
+	# Muelles de los brazos (fuera de la carga y el golpe)
+	var en_golpe := _t_ataque > 0.0 and p_ataque < SUELTA
+	for i in 2:
+		if en_golpe:
+			continue
+		var r: Array = _muelle(_bx[i], _bvx[i], obj_bx[i], rigidez, amort, delta)
+		_bx[i] = r[0]
+		_bvx[i] = r[1]
+		r = _muelle(_bz[i], _bvz[i], obj_bz[i], rigidez, amort, delta)
+		_bz[i] = r[0]
+		_bvz[i] = r[1]
+		# El antebrazo va con retraso respecto al brazo: latigazo natural
+		_avx[i] -= _bvx[i] * 2.5 * delta
+		r = _muelle(_ax[i], _avx[i], obj_ax[i], rigidez * 1.3, amort, delta)
+		_ax[i] = clampf(r[0], -0.1, 2.4)
+		_avx[i] = r[1]
+
+	# Aplicar
+	var directo := _t_ataque > 0.0
+	_cuerpo.position.y = lerpf(_cuerpo.position.y, altura, suave * 1.5)
+	_cuerpo.rotation.x = lerpf(_cuerpo.rotation.x, inclinacion + atq_incl, 1.0 if directo else suave)
+	_cuerpo.rotation.y = lerpf(_cuerpo.rotation.y, giro_y + atq_cuerpo_y, 1.0 if directo else suave)
+	var zz := balanceo_z if _t_aturdido <= 0.0 else sin(ahora * 30.0) * 0.25
+	_cuerpo.rotation.z = lerpf(_cuerpo.rotation.z, zz, suave)
+	_cabeza.rotation.x = lerpf(_cabeza.rotation.x, cabeza_x, suave)
+	_cabeza.rotation.z = lerpf(_cabeza.rotation.z, cabeza_z, suave * 0.6)
+	_rodar.position.y = lerpf(_rodar.position.y, ALTURA_PIVOTE + flotar, suave)
+	_pierna_izq.rotation.x = lerpf(_pierna_izq.rotation.x, pierna_izq, minf(suave * 1.6, 1.0))
+	_pierna_der.rotation.x = lerpf(_pierna_der.rotation.x, pierna_der, minf(suave * 1.6, 1.0))
+	_pierna_izq.rotation.z = lerpf(_pierna_izq.rotation.z, 0.0, suave)
+	_pierna_der.rotation.z = lerpf(_pierna_der.rotation.z, 0.0, suave)
+	_brazo_izq.rotation = Vector3(_bx[0], 0, _bz[0])
+	_brazo_der.rotation = Vector3(_bx[1], 0, _bz[1])
+	_ante_izq.rotation = Vector3(_ax[0], 0, 0)
+	_ante_der.rotation = Vector3(_ax[1], 0, 0)
+
+
+func _copiar_brazos_a_muelles() -> void:
+	_bx = [_brazo_izq.rotation.x, _brazo_der.rotation.x]
+	_bz = [_brazo_izq.rotation.z, _brazo_der.rotation.z]
+	_ax = [_ante_izq.rotation.x, _ante_der.rotation.x]
+	_bvx = [0.0, 0.0]
+	_bvz = [0.0, 0.0]
+	_avx = [0.0, 0.0]
 
 
 ## Si algún punto del modelo queda bajo el suelo durante la voltereta, sube el cuerpo lo justo.
@@ -520,10 +1077,3 @@ func _no_atravesar_suelo() -> void:
 			minimo = minf(minimo, (t * v).y - base)
 	if minimo < 0.01:
 		_rodar.position.y += 0.01 - minimo
-
-
-func _brazos_a(derecho: float, izquierdo: float, apertura: float, suave: float) -> void:
-	_brazo_der.rotation.x = lerpf(_brazo_der.rotation.x, derecho, suave)
-	_brazo_izq.rotation.x = lerpf(_brazo_izq.rotation.x, izquierdo, suave)
-	_brazo_der.rotation.z = lerpf(_brazo_der.rotation.z, apertura, suave)
-	_brazo_izq.rotation.z = lerpf(_brazo_izq.rotation.z, -apertura, suave)

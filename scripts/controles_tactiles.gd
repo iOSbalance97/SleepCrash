@@ -12,6 +12,24 @@ const RADIO_MANDO_JOY := 42.0
 var camara: CamaraTercera
 var al_fijar: Callable
 var al_pausar: Callable
+## "normal", "grogui", "dormido" o "sonambulo": cambia qué botones se ven
+var modo := "normal":
+	set(valor):
+		if valor != modo:
+			modo = valor
+			# Suelta los botones (no el joystick: puedes seguir andando)
+			for indice in _dedos.keys():
+				if _dedos[indice]["rol"] != &"joy" and _dedos[indice]["rol"] != &"camara":
+					_levantar(indice)
+			if modo == "dormido":
+				_soltar_todo()
+		queue_redraw()
+## Fracción cargada del ronquido (0 a 1) para dibujar su recarga
+var recarga := 1.0:
+	set(valor):
+		if absf(valor - recarga) > 0.01:
+			recarga = valor
+			queue_redraw()
 
 var _dedos: Dictionary = {}          # índice -> {rol, inicio, pos}
 var _joy_centro := Vector2.ZERO
@@ -87,11 +105,31 @@ func _input(evento: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _visible(b: Dictionary) -> bool:
+	match b["accion"]:
+		&"pausa":
+			return true
+		&"atacar":
+			return modo != "dormido"
+		_:
+			return modo == "normal"
+
+
+func _texto(b: Dictionary) -> String:
+	if b["accion"] == &"atacar":
+		match modo:
+			"grogui": return "¡DESPIERTA!"
+			"sonambulo": return "RONCAR"
+	return b["texto"]
+
+
 func _tocar(indice: int, pos: Vector2) -> void:
 	# Si este dedo ya estaba registrado, su levantamiento se perdió: lo soltamos primero
 	if _dedos.has(indice):
 		_levantar(indice)
 	for b in _botones:
+		if not _visible(b):
+			continue
 		if pos.distance_to(b["centro"]) <= b["radio"] * 1.15:
 			_dedos[indice] = {"rol": b["accion"]}
 			_pulsados[b["accion"]] = true
@@ -105,7 +143,7 @@ func _tocar(indice: int, pos: Vector2) -> void:
 				Input.action_press(b["accion"])
 			queue_redraw()
 			return
-	if pos.x < size.x * 0.45:
+	if pos.x < size.x * 0.45 and modo != "dormido":
 		# Un dedo nuevo en la zona del joystick siempre toma el control: si el anterior
 		# se quedó "pegado" (iOS no avisó al levantarlo), queda liberado aquí.
 		for otro in _dedos.keys():
@@ -192,6 +230,9 @@ func _notification(que: int) -> void:
 
 func _draw() -> void:
 	# Joystick: base translúcida y pomo
+	if modo == "dormido":
+		_dibujar_botones()
+		return
 	var base := _joy_centro if _joy_activo else Vector2(_margen_izq + 170, size.y - 150)
 	var pomo := base
 	if _joy_activo:
@@ -201,14 +242,32 @@ func _draw() -> void:
 	draw_arc(base, RADIO_JOY, 0.0, TAU, 48, Color(1, 1, 1, 0.45), 3.0, true)
 	draw_circle(pomo, RADIO_MANDO_JOY, Color(1, 1, 1, 0.55 if _joy_activo else 0.3))
 
-	# Botones
+	_dibujar_botones()
+
+
+func _dibujar_botones() -> void:
 	for b in _botones:
+		if not _visible(b):
+			continue
 		var pulsado: bool = _pulsados.has(b["accion"])
 		var c: Color = b["color"]
 		var r: float = b["radio"]
+		var texto := _texto(b)
+		if b["accion"] == &"atacar" and modo == "grogui":
+			# Parpadea para que se machaque
+			c = Color(1.0, 0.85, 0.3)
+			r *= 1.0 + 0.06 * sin(Time.get_ticks_msec() * 0.02)
+			queue_redraw()
+		elif b["accion"] == &"atacar" and modo == "sonambulo":
+			c = Color(0.6, 0.75, 1.0)
 		draw_circle(b["centro"], r, Color(c, 0.55 if pulsado else 0.28))
 		draw_arc(b["centro"], r, 0.0, TAU, 48, Color(1, 1, 1, 0.8), 3.0, true)
+		if b["accion"] == &"atacar" and modo == "sonambulo" and recarga < 1.0:
+			draw_circle(b["centro"], r, Color(0.05, 0.05, 0.15, 0.45))
+			draw_arc(b["centro"], r - 6.0, -PI * 0.5, -PI * 0.5 + TAU * recarga, 48, Color(0.75, 0.85, 1.0), 8.0, true)
 		var tam := 22 if r > 60.0 else 17
-		var ancho := _fuente.get_string_size(b["texto"], HORIZONTAL_ALIGNMENT_LEFT, -1, tam).x
-		draw_string_outline(_fuente, b["centro"] + Vector2(-ancho * 0.5, tam * 0.35), b["texto"], HORIZONTAL_ALIGNMENT_LEFT, -1, tam, 6, Color(0, 0, 0, 0.6))
-		draw_string(_fuente, b["centro"] + Vector2(-ancho * 0.5, tam * 0.35), b["texto"], HORIZONTAL_ALIGNMENT_LEFT, -1, tam, Color(1, 1, 1))
+		if texto.length() > 9:
+			tam -= 3
+		var ancho := _fuente.get_string_size(texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam).x
+		draw_string_outline(_fuente, b["centro"] + Vector2(-ancho * 0.5, tam * 0.35), texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, 6, Color(0, 0, 0, 0.6))
+		draw_string(_fuente, b["centro"] + Vector2(-ancho * 0.5, tam * 0.35), texto, HORIZONTAL_ALIGNMENT_LEFT, -1, tam, Color(1, 1, 1))

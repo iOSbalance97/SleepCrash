@@ -71,7 +71,7 @@ func _process(delta: float) -> void:
 
 	if objetivo:
 		var rival := objetivo.objetivo_fijado
-		if rival and is_instance_valid(rival):
+		if rival and is_instance_valid(rival) and rival.esta_en_juego():
 			# Mirar desde detrás del jugador hacia el rival fijado
 			var hacia := rival.global_position - objetivo.global_position
 			hacia.y = 0.0
@@ -79,7 +79,7 @@ func _process(delta: float) -> void:
 				var deseado := atan2(-hacia.x, -hacia.z)
 				yaw = lerp_angle(yaw, deseado, 1.0 - exp(-6.0 * delta))
 				pitch = lerpf(pitch, -0.28, 1.0 - exp(-4.0 * delta))
-		var destino := objetivo.global_position + Vector3(0, ALTURA, 0)
+		var destino := objetivo.punto_camara() + Vector3(0, ALTURA, 0)
 		global_position = global_position.lerp(destino, 1.0 - exp(-14.0 * delta))
 
 	rotation = Vector3(pitch, yaw, 0.0)

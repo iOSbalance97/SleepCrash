@@ -2,8 +2,9 @@ extends Node3D
 ## Pantalla de inicio con fondo 3D en el dormitorio de La Casa.
 ## Pantallas: principal, personajes, galería (armas y objetos) y opciones.
 
-const CENTRO_FILA := Vector3(-7.25, 0.0, -5.0)
-const PEDESTAL := Vector3(-5.0, 0.0, -5.2)
+# Puntos en metros de diseño de La Casa (se pasan a la casa real con Casa.mapear)
+var CENTRO_FILA := Casa.mapear(Vector3(-7.25, 0.0, -5.0))
+var PEDESTAL := Casa.mapear(Vector3(-3.5, 0.0, -5.2))
 
 var casa: Casa
 var camara: Camera3D
@@ -75,7 +76,7 @@ func _ready() -> void:
 	_pedestal.add_child(cuerpo)
 
 	camara = Camera3D.new()
-	camara.fov = 68.0
+	camara.fov = 62.0
 	add_child(camara)
 	camara.current = true
 	_cam_destino = _plano_principal()
@@ -86,7 +87,7 @@ func _ready() -> void:
 
 
 func _plano_principal() -> Transform3D:
-	var desde := CENTRO_FILA + Vector3(0.0, 1.95, 2.72)
+	var desde := CENTRO_FILA + Vector3(0.0, 2.0, 3.25)
 	return Transform3D().looking_at(CENTRO_FILA + Vector3(0, 1.3, 0) - desde, Vector3.UP).translated(desde)
 
 

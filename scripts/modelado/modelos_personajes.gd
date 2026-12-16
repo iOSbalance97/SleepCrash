@@ -6,14 +6,16 @@ extends RefCounted
 ##
 ## Medidas (los pies tocan el suelo en y = 0):
 ##   cuerpo (pivote del torso) en y = 0.95; cabeza a +0.62 del cuerpo;
-##   hombros a (±0.29, 0.25) del cuerpo; caderas a (±0.13, 0.6).
+##   hombros a (±0.29, 0.25) del cuerpo; codos a -0.25 del hombro;
+##   caderas a (±0.13, 0.6).
 
 const P := Constructor.Patron
 const PIEL := Color(0.98, 0.96, 0.93)
 const OSCURO := Color(0.13, 0.1, 0.16)
 const CABEZA := Vector3(0.34, 0.31, 0.31)
 
-const PIEZAS := ["torso", "cabeza", "brazo_izq", "brazo_der", "pierna_izq", "pierna_der"]
+const PIEZAS := ["torso", "cabeza", "brazo_izq", "brazo_der", "antebrazo_izq", "antebrazo_der", "pierna_izq", "pierna_der"]
+const CODO := -0.25
 
 const LISTA := ["dormilon", "caballero", "pato", "abuelo", "boxeador", "dino"]
 
@@ -102,10 +104,13 @@ static func _base(c: Dictionary, d: Dictionary) -> void:
 	cabeza.elipsoide(Vector3.ZERO, CABEZA, PIEL, P.LISO, 24)
 
 	for lado: float in [-1.0, 1.0]:
+		# Brazo (del hombro al codo) y antebrazo (del codo a la mano, en coordenadas del codo)
 		var brazo: Constructor = c["brazo_der" if lado > 0 else "brazo_izq"]
-		brazo.tubo(Vector3(0, 0, 0), Vector3(0, -0.44, 0), 0.08, 0.07, pijama, patron)
-		brazo.toro(Vector3(0, -0.47, 0), 0.068, 0.018, pijama.lightened(0.25))
-		brazo.esfera(Vector3(0, -0.54, 0), 0.09, PIEL)
+		brazo.tubo(Vector3(0, 0, 0), Vector3(0, CODO, 0), 0.08, 0.075, pijama, patron)
+		var ante: Constructor = c["antebrazo_der" if lado > 0 else "antebrazo_izq"]
+		ante.tubo(Vector3(0, 0.0, 0), Vector3(0, -0.19, 0), 0.075, 0.07, pijama, patron)
+		ante.toro(Vector3(0, -0.22, 0), 0.068, 0.018, pijama.lightened(0.25))
+		ante.esfera(Vector3(0, -0.29, 0), 0.09, PIEL)
 		var pierna: Constructor = c["pierna_der" if lado > 0 else "pierna_izq"]
 		pierna.tubo(Vector3(0, 0.02, 0), Vector3(0, -0.45, 0), 0.105, 0.085, pijama, patron)
 		pierna.elipsoide(Vector3(0, -0.5, -0.05), Vector3(0.1, 0.065, 0.15), PIEL)
@@ -218,8 +223,11 @@ static func _abuelo(c: Dictionary, d: Dictionary) -> void:
 	torso.caja(Vector3(0.0, 0.05, -0.29), Vector3(0.16, 0.36, 0.03), Color(0.72, 0.82, 0.95), P.RAYAS, 0.01)
 	for pieza in ["brazo_izq", "brazo_der"]:
 		var brazo: Constructor = c[pieza]
-		brazo.tubo(Vector3(0, 0.0, 0), Vector3(0, -0.38, 0), 0.095, 0.085, bata)
-		brazo.toro(Vector3(0, -0.4, 0), 0.085, 0.025, Color(0.9, 0.75, 0.4))
+		brazo.tubo(Vector3(0, 0.0, 0), Vector3(0, CODO, 0), 0.095, 0.09, bata)
+	for pieza in ["antebrazo_izq", "antebrazo_der"]:
+		var ante: Constructor = c[pieza]
+		ante.tubo(Vector3(0, 0.0, 0), Vector3(0, -0.13, 0), 0.09, 0.085, bata)
+		ante.toro(Vector3(0, -0.15, 0), 0.085, 0.025, Color(0.9, 0.75, 0.4))
 	for pieza in ["pierna_izq", "pierna_der"]:
 		var pierna: Constructor = c[pieza]
 		pierna.elipsoide(Vector3(0, -0.5, -0.06), Vector3(0.115, 0.07, 0.17), Color(0.45, 0.3, 0.22))
@@ -232,11 +240,11 @@ static func _boxeador(c: Dictionary, d: Dictionary) -> void:
 	cabeza.toro(Vector3(0, 0.13, 0.0), 0.33, 0.035, rojo, P.LISO, 26, 8, Vector3(-0.12, 0, 0))
 	cabeza.capsula(Vector3(0.08, 0.1, 0.38), 0.22, 0.03, 0.025, rojo, P.LISO, 8, Vector3(1.2, 0, -0.4))
 	cabeza.capsula(Vector3(-0.06, 0.08, 0.39), 0.2, 0.03, 0.025, rojo, P.LISO, 8, Vector3(1.4, 0, 0.5))
-	for pieza in ["brazo_izq", "brazo_der"]:
-		var brazo: Constructor = c[pieza]
-		brazo.elipsoide(Vector3(0, -0.58, -0.02), Vector3(0.15, 0.16, 0.17), rojo)
-		brazo.cilindro(Vector3(0, -0.46, 0), 0.1, 0.08, Color(0.97, 0.97, 1.0), P.LISO, 0.02, 16)
-		brazo.elipsoide(Vector3(0.08, -0.56, -0.1), Vector3(0.05, 0.07, 0.06), rojo.lightened(0.15))
+	for pieza in ["antebrazo_izq", "antebrazo_der"]:
+		var ante: Constructor = c[pieza]
+		ante.elipsoide(Vector3(0, -0.33, -0.02), Vector3(0.15, 0.16, 0.17), rojo)
+		ante.cilindro(Vector3(0, -0.21, 0), 0.1, 0.08, Color(0.97, 0.97, 1.0), P.LISO, 0.02, 16)
+		ante.elipsoide(Vector3(0.08, -0.31, -0.1), Vector3(0.05, 0.07, 0.06), rojo.lightened(0.15))
 
 
 static func _dino(c: Dictionary, d: Dictionary) -> void:
@@ -271,6 +279,6 @@ static func _dino(c: Dictionary, d: Dictionary) -> void:
 		pierna.elipsoide(Vector3(0, -0.5, -0.06), Vector3(0.12, 0.075, 0.17), verde.darkened(0.08))
 		for k in 3:
 			pierna.cono(Vector3(-0.06 + k * 0.06, -0.5, -0.22), 0.022, 0.06, Color(1, 1, 1), P.LISO, 6, Vector3(-PI * 0.5, 0, 0))
-	for pieza in ["brazo_izq", "brazo_der"]:
-		var brazo: Constructor = c[pieza]
-		brazo.esfera(Vector3(0, -0.54, 0), 0.095, verde.darkened(0.05))
+	for pieza in ["antebrazo_izq", "antebrazo_der"]:
+		var ante: Constructor = c[pieza]
+		ante.esfera(Vector3(0, -0.29, 0), 0.095, verde.darkened(0.05))

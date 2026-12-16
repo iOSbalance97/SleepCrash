@@ -28,6 +28,9 @@ func _ready() -> void:
 	_seguir = Tema.boton("SEGUIR", Tema.AMARILLO)
 	_seguir.pressed.connect(cerrar)
 	caja.add_child(_seguir)
+	var reiniciar := Tema.boton("REINICIAR PRÁCTICA")
+	reiniciar.pressed.connect(_reiniciar)
+	caja.add_child(reiniciar)
 	var salir := Tema.boton("VOLVER AL INICIO")
 	salir.pressed.connect(_volver_inicio)
 	caja.add_child(salir)
@@ -52,6 +55,11 @@ func _input(evento: InputEvent) -> void:
 	if evento.is_action_pressed("pausa") or evento.is_action_pressed("ui_cancel"):
 		cerrar()
 		get_viewport().set_input_as_handled()
+
+
+func _reiniciar() -> void:
+	get_tree().paused = false
+	get_tree().reload_current_scene()
 
 
 func _volver_inicio() -> void:
