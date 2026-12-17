@@ -12,6 +12,11 @@ extends CharacterBody3D
 ##     -> piernas, _cuerpo -> torso, cabeza, brazos -> antebrazos -> mano
 
 signal estado_cambiado(nuevo: int)
+## Se emite al quedar eliminado. por = quien lo eliminó (el enemigo, un jugador o null)
+signal eliminado(victima: Personaje, por: Node)
+## Para la sensación de impacto (micro-pausa, sacudida, vibración)
+signal golpe_acertado(fuerte: bool)
+signal golpe_recibido(fuerte: bool)
 
 enum Estado { DESPIERTO, GROGUI, DORMIDO, SONAMBULO }
 
@@ -26,8 +31,23 @@ const GRAVEDAD_CAIDA := 1.7
 const VEL_VOLTERETA := 9.0
 const DUR_VOLTERETA := 0.5
 const RECARGA_VOLTERETA := 0.9
+## Combo de tres golpes: derecha, revés y uno por encima que empuja más.
+## carga/suelta: fracciones del golpe donde termina la carga y donde termina el latigazo.
+## r/l: [brazo X, brazo Z, antebrazo X] del brazo derecho/izquierdo; ty: giro del torso; inc: inclinación.
+const GOLPES := {
+	"derecha": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 5.0, "lado": -1.0, "embestida": 1.6,
+		"ini": {"r": [1.2, 1.25, 0.7], "l": [0.7, -0.25, 0.6], "ty": -0.6, "inc": 0.05},
+		"fin": {"r": [1.35, -0.75, 0.15], "l": [-0.3, -0.5, 0.4], "ty": 0.6, "inc": -0.15}},
+	"reves": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 5.0, "lado": 1.0, "embestida": 1.6,
+		"ini": {"r": [1.35, -0.9, 1.6], "l": [0.2, -0.6, 0.4], "ty": 0.55, "inc": 0.05},
+		"fin": {"r": [1.25, 1.35, 0.05], "l": [0.5, -0.2, 0.6], "ty": -0.6, "inc": -0.12}},
+	"encima": {"dur": 0.5, "carga": 0.36, "suelta": 0.58, "sueno": 9.0, "empuje": 8.5, "lado": 0.0, "embestida": 2.6,
+		"ini": {"r": [3.0, 0.5, 1.9], "l": [0.9, -0.35, 0.7], "ty": -0.5, "inc": 0.2},
+		"fin": {"r": [0.3, -0.2, 0.0], "l": [-0.7, -0.2, 0.3], "ty": 0.55, "inc": -0.45}},
+}
+const COMBO := ["derecha", "reves", "encima"]
+const VENTANA_COMBO := 0.45
 const DUR_ATAQUE := 0.5
-const MOMENTO_IMPACTO := 0.25
 const ALCANCE := 1.5
 const SUENO_ALMOHADA := 8.0
 const EMPUJE_ALMOHADA := 6.5
@@ -48,18 +68,31 @@ const RECARGA_RONQUIDO := 20.0
 const SUENO_RONQUIDO := 6.0
 const ALCANCE_RONQUIDO := 4.5
 const VUELTA_BOT := 15.0
+const RECARGA_BUU := 12.0
+const SUENO_BUU := 4.0
+const VENTANA_VOLVER := 5.0
+
+## En práctica cualquiera remata a un grogui; en la partida solo quien lo tumbó (o el enemigo).
+static var remate_libre := true
 
 @export var nombre := "Jugador"
 @export var skin := "dormilon"
 @export var es_muneco := false
 @export var mostrar_etiqueta := true
 @export var golpes_activos := true
-## "" = quieto (o controlado por el jugador), "sparring" = rival lento que ataca
+## "" = quieto (o controlado por el jugador), "sparring" = rival lento que ataca, "bot" = jugador de la IA
 @export var ia := ""
+## Dificultad de la IA (0 = muy fácil, 1 = normal)
+var dificultad := 0.2
+var puede_actuar := true
 
 var camara: CamaraTercera
 var objetivo_fijado: Personaje
 var objetivo_ia: Personaje
+## ia = "guion": lo mueve un guion (escenas de la pantalla de inicio)
+var guion_dir := Vector3.ZERO
+var guion_atacar := false
+var _golpe_pedido := false
 var sueno := 0.0
 var estado := Estado.DESPIERTO
 var arma := "almohada"
@@ -92,6 +125,17 @@ var _t_sin_golpes := 99.0
 var _t_grogui := 0.0
 var _t_estado := 0.0
 var _recarga_ronquido := 0.0
+var _recarga_buu := 0.0
+var _t_frenado := 0.0
+var _t_ruido := 0.0
+var _golpe := "derecha"
+var _combo := 0
+var _t_desde_golpe := 9.0
+var _dur_golpe := 0.36
+var _tumbado_por: Node = null
+var _t_grogui_inicio := -100.0
+var vuelta_usada := false
+var _capturado := false
 var _orientacion := 0.0
 var _origen := Vector3.ZERO
 var _fase := randf() * TAU
@@ -114,6 +158,13 @@ var _t_ia := 0.0
 var _dir_ia := Vector3.ZERO
 var _recarga_ia := 1.0
 var _t_atascado := 0.0
+var _ruta := PackedVector3Array()
+var _destino_ruta := Vector3.INF
+var _t_ruta := 0.0
+var _t_decision := 0.0
+var _plan := ""
+var _destino := Vector3.ZERO
+var _victima: Personaje = null
 var _t_rodeo := 0.0
 var _lado_rodeo := 1.0
 
@@ -167,7 +218,7 @@ func _configurar_colision(e: int) -> void:
 			collision_mask = Estilo.CAPA_MUNDO
 		_:
 			collision_layer = Estilo.CAPA_PERSONAJES
-			collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS
+			collision_mask = Estilo.CAPA_MUNDO | Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS | Estilo.CAPA_ENEMIGO
 
 
 # ---------------------------------------------------------------- modelo
@@ -295,8 +346,11 @@ func _physics_process(delta: float) -> void:
 	_t_estado += delta
 	_recarga_volteretta = maxf(_recarga_volteretta - delta, 0.0)
 	_recarga_ronquido = maxf(_recarga_ronquido - delta, 0.0)
+	_recarga_buu = maxf(_recarga_buu - delta, 0.0)
 	_t_aturdido = maxf(_t_aturdido - delta, 0.0)
+	_t_frenado = maxf(_t_frenado - delta, 0.0)
 	_t_sin_golpes += delta
+	_t_desde_golpe += delta
 
 	if estado == Estado.DORMIDO:
 		_proceso_dormido()
@@ -313,7 +367,7 @@ func _physics_process(delta: float) -> void:
 			_salir_de_grogui()
 
 	# Los rivales de práctica vuelven a estar despiertos al rato
-	if estado == Estado.SONAMBULO and es_muneco and _t_estado > VUELTA_BOT:
+	if estado == Estado.SONAMBULO and es_muneco and ia != "bot" and _t_estado > VUELTA_BOT:
 		revivir(true)
 		return
 
@@ -329,7 +383,9 @@ func _physics_process(delta: float) -> void:
 	var quiere_atacar := false
 	var quiere_saltar := false
 	var quiere_rodar := false
-	if not es_muneco:
+	if not puede_actuar:
+		pass
+	elif not es_muneco:
 		dir = _direccion_entrada()
 		quiere_atacar = Input.is_action_just_pressed("atacar")
 		quiere_saltar = Input.is_action_just_pressed("saltar")
@@ -338,6 +394,8 @@ func _physics_process(delta: float) -> void:
 		var decision := _pensar(delta)
 		dir = decision[0]
 		quiere_atacar = decision[1]
+		if decision.size() > 2:
+			quiere_saltar = decision[2]
 
 	var factor := 1.0
 	match estado:
@@ -353,9 +411,14 @@ func _physics_process(delta: float) -> void:
 			factor = VEL_SONAMBULO
 			if quiere_atacar:
 				roncar()
+			if quiere_saltar:
+				asustar()
 			quiere_atacar = false
 			quiere_saltar = false
 			quiere_rodar = false
+			_escalofrio()
+	if _t_frenado > 0.0:
+		factor *= 0.45
 
 	if quiere_saltar and en_suelo and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
 		velocity.y = FUERZA_SALTO
@@ -391,16 +454,29 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_empujar_objetos(vel_previa)
 
+	# Correr hace ruido (el Hombre del Saco lo oye)
+	if estado == Estado.DESPIERTO and Vector2(velocity.x, velocity.z).length() > VEL_ANDAR + 1.0:
+		_t_ruido -= delta
+		if _t_ruido <= 0.0:
+			_t_ruido = 0.6
+			hacer_ruido(global_position, 0.35)
+
 	if _t_ataque > 0.0:
 		_t_ataque -= delta
-		var transcurrido := DUR_ATAQUE - _t_ataque
-		if not _embestida_hecha and transcurrido >= DUR_ATAQUE * 0.36:
+		var g: Dictionary = GOLPES[_golpe]
+		var p_golpe := 1.0 - _t_ataque / _dur_golpe
+		if not _embestida_hecha and p_golpe >= g["carga"]:
 			# Paso adelante al soltar el golpe: le da peso
 			_embestida_hecha = true
-			velocity += direccion_frente() * 2.6
-		if not _impacto_hecho and transcurrido >= MOMENTO_IMPACTO:
+			velocity += direccion_frente() * float(g["embestida"])
+		if not _impacto_hecho and p_golpe >= (float(g["carga"]) + float(g["suelta"])) * 0.5:
 			_impacto_hecho = true
 			_resolver_impacto()
+		if _golpe_pedido and p_golpe >= float(g["suelta"]):
+			_golpe_pedido = false
+			atacar()
+		elif _t_ataque <= 0.0:
+			_t_desde_golpe = 0.0
 
 	if global_position.y < -10.0:
 		global_position = _origen
@@ -470,15 +546,40 @@ func _empezar_volteretta(dir: Vector3) -> void:
 
 
 func atacar() -> void:
-	if estado != Estado.DESPIERTO:
+	if estado != Estado.DESPIERTO or _t_volteretta > 0.0 or _t_aturdido > 0.0:
 		return
-	if _t_ataque <= 0.0 and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
-		_t_ataque = DUR_ATAQUE
-		_impacto_hecho = false
-		_embestida_hecha = false
-		var rival := _buscar_rival()
-		if rival:
-			mirar_hacia(rival.global_position)
+	if _t_ataque > 0.0:
+		# Se puede encadenar en la recuperación del golpe anterior
+		var g: Dictionary = GOLPES[_golpe]
+		if 1.0 - _t_ataque / _dur_golpe < float(g["suelta"]):
+			_golpe_pedido = true   # se guarda y sale en cuanto se pueda
+			return
+		_combo = (_combo + 1) % COMBO.size()
+	elif _t_desde_golpe < VENTANA_COMBO:
+		_combo = (_combo + 1) % COMBO.size()
+	else:
+		_combo = 0
+	_golpe_pedido = false
+	_golpe = COMBO[_combo]
+	_dur_golpe = float(GOLPES[_golpe]["dur"])
+	_t_ataque = _dur_golpe
+	_impacto_hecho = false
+	_embestida_hecha = false
+	hacer_ruido(global_position, 0.25)
+	Sonido.efecto("zas", global_position, 1.0 + 0.08 * _combo, 0.6)
+	var rival := _buscar_rival()
+	if rival:
+		mirar_hacia(rival.global_position)
+
+
+## Nombre del golpe en curso ("derecha", "reves", "encima") o "" si no está golpeando.
+func golpe_actual() -> String:
+	return _golpe if _t_ataque > 0.0 else ""
+
+
+## Avisa a quien escuche (el Hombre del Saco) de un ruido en ese punto.
+func hacer_ruido(punto: Vector3, fuerza: float) -> void:
+	get_tree().call_group("oyentes", "oir", punto, fuerza, self)
 
 
 ## Rival al que orientar el golpe: el fijado o el más cercano delante.
@@ -518,26 +619,35 @@ func _resolver_impacto() -> void:
 	esfera.radius = 0.85
 	consulta.shape = esfera
 	consulta.transform = Transform3D(Basis(), centro)
-	consulta.collision_mask = Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS | Estilo.CAPA_SONAMBULOS
+	consulta.collision_mask = Estilo.CAPA_PERSONAJES | Estilo.CAPA_OBJETOS | Estilo.CAPA_SONAMBULOS | Estilo.CAPA_ENEMIGO
 	consulta.exclude = [get_rid()]
+	var g: Dictionary = GOLPES[_golpe]
+	# Derecha empuja hacia tu izquierda, revés hacia tu derecha, por encima hacia delante
+	var lateral := frente.cross(Vector3.UP) * float(g["lado"])
+	var empuje := (frente * (1.0 - absf(float(g["lado"])) * 0.4) + lateral * 0.8).normalized() * float(g["empuje"]) + Vector3(0, 2.5, 0)
 	var acerto := false
+	var fuerte := _golpe == "encima"
 	for r in get_world_3d().direct_space_state.intersect_shape(consulta, 16):
 		var c: Object = r["collider"]
-		if c is Personaje:
-			if not _hay_vision(c as Personaje):
-				continue
-			(c as Personaje).recibir_golpe(self, frente * EMPUJE_ALMOHADA + Vector3(0, 2.5, 0), SUENO_ALMOHADA)
+		if c is RigidBody3D:
+			(c as RigidBody3D).apply_central_impulse((empuje * 0.8) * (c as RigidBody3D).mass)
 			acerto = true
-		elif c is RigidBody3D:
-			(c as RigidBody3D).apply_central_impulse((frente * 5.0 + Vector3(0, 2.5, 0)) * (c as RigidBody3D).mass)
+		elif c is Node3D and c.has_method("recibir_golpe"):
+			if not _hay_vision(c as Node3D):
+				continue
+			c.recibir_golpe(self, empuje, float(g["sueno"]))
+			hacer_ruido((c as Node3D).global_position, 1.0 if fuerte else 0.7)
 			acerto = true
 	if acerto:
 		Estilo.plumas(get_parent(), centro)
-		Estilo.onomatopeya(get_parent(), centro + Vector3(0, 0.6, 0), ["¡WHAM!", "¡PUM!", "¡PLOF!", "¡ZAS!"].pick_random())
+		var textos := ["¡ZAS!", "¡PLOF!", "¡PAF!"] if not fuerte else ["¡WHAM!", "¡PUM!"]
+		Estilo.onomatopeya(get_parent(), centro + Vector3(0, 0.6, 0), textos.pick_random())
+		Sonido.efecto("golpe", centro, 0.85 if fuerte else 1.05)
+		golpe_acertado.emit(fuerte)
 
 
 ## Que no haya una pared entre los dos (si no, el golpe atravesaría tabiques).
-func _hay_vision(otro: Personaje) -> bool:
+func _hay_vision(otro: Node3D) -> bool:
 	var desde := global_position + Vector3(0, 1.0, 0)
 	var hasta := otro.global_position + Vector3(0, 1.0, 0)
 	var rayo := PhysicsRayQueryParameters3D.create(desde, hasta, Estilo.CAPA_MUNDO)
@@ -546,7 +656,7 @@ func _hay_vision(otro: Personaje) -> bool:
 
 # ---------------------------------------------------------------- sueño y estados
 
-func recibir_golpe(_atacante: Personaje, empuje: Vector3, sueno_extra: float) -> void:
+func recibir_golpe(atacante: Node, empuje: Vector3, sueno_extra: float) -> void:
 	if estado == Estado.DORMIDO or _t_volteretta > 0.0:
 		return
 	if estado == Estado.SONAMBULO:
@@ -554,8 +664,14 @@ func recibir_golpe(_atacante: Personaje, empuje: Vector3, sueno_extra: float) ->
 		velocity = Vector3(empuje.x, 1.5, empuje.z) * 1.2
 		_t_aturdido = 0.3
 		return
+	golpe_recibido.emit(empuje.length() > 7.0)
 	if estado == Estado.GROGUI:
-		_dormir(empuje)
+		# Solo te remata quien te tumbó (en práctica, cualquiera)
+		if remate_libre or (atacante != null and atacante == _tumbado_por):
+			_dormir(empuje, atacante)
+		else:
+			velocity = Vector3(empuje.x, 1.5, empuje.z)
+			_t_aturdido = 0.3
 		return
 	velocity = Vector3(empuje.x, maxf(velocity.y, empuje.y), empuje.z)
 	_t_aturdido = 0.35
@@ -564,26 +680,81 @@ func recibir_golpe(_atacante: Personaje, empuje: Vector3, sueno_extra: float) ->
 	# El golpe sacude los brazos
 	_bvx[0] += randf_range(-8, 8)
 	_bvx[1] += randf_range(-8, 8)
-	_sumar_sueno(sueno_extra)
+	_sumar_sueno(sueno_extra, atacante)
 
 
-## Sueño que no viene de un almohadazo (ronquidos, objetos lanzados...).
-func recibir_sueno(cantidad: float) -> void:
+## Sueño que no viene de un almohadazo (ronquidos, objetos lanzados, arena...).
+func recibir_sueno(cantidad: float, por: Node = null) -> void:
 	if estado == Estado.GROGUI:
-		_dormir(Vector3(randf_range(-1, 1), 1.0, randf_range(-1, 1)) * 2.0)
+		if remate_libre:
+			_dormir(Vector3(randf_range(-1, 1), 1.0, randf_range(-1, 1)) * 2.0, por)
 		return
 	if estado != Estado.DESPIERTO:
 		return
 	_estirar(Vector3(1.1, 0.9, 1.1))
-	_sumar_sueno(cantidad)
+	_sumar_sueno(cantidad, por)
 
 
-func _sumar_sueno(cantidad: float) -> void:
+## Sueño poco a poco (nana del Hombre del Saco, habitaciones a oscuras), sin sacudidas.
+func sumar_sueno_suave(cantidad: float, por: Node = null) -> void:
+	if estado == Estado.DESPIERTO:
+		_sumar_sueno(cantidad, por)
+
+
+func _sumar_sueno(cantidad: float, por: Node = null) -> void:
 	sueno = minf(sueno + cantidad, SUENO_MAX)
 	_t_sin_golpes = 0.0
 	if sueno >= SUENO_MAX:
+		_tumbado_por = por
+		_t_grogui_inicio = Time.get_ticks_msec() * 0.001
 		_entrar_grogui()
 	_actualizar_etiqueta()
+
+
+## Quién te dejó grogui y hace cuántos segundos (para la vuelta de los sonámbulos).
+func tumbado_por() -> Node:
+	return _tumbado_por if estado == Estado.GROGUI else null
+
+
+func segundos_en_grogui() -> float:
+	return Time.get_ticks_msec() * 0.001 - _t_grogui_inicio
+
+
+## El Hombre del Saco te atrapa (solo si estás grogui): directo a su saco.
+func capturar(por: Node) -> bool:
+	if estado != Estado.GROGUI:
+		return false
+	_capturado = true
+	_cambiar_estado(Estado.DORMIDO)
+	sueno = SUENO_MAX
+	velocity = Vector3.ZERO
+	_t_ataque = 0.0
+	objetivo_fijado = null
+	_modelo.visible = false
+	Estilo.plumas(get_parent(), global_position + Vector3(0, 1.0, 0))
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡AL SACO!", Color(1.0, 0.55, 0.45))
+	Sonido.efecto("saco", global_position)
+	eliminado.emit(self, por)
+	return true
+
+
+## Te frenan un momento (escalofrío al atravesar un sonámbulo).
+func frenar(segundos: float) -> void:
+	if estado == Estado.DESPIERTO:
+		_t_frenado = maxf(_t_frenado, segundos)
+
+
+## Susto de un sonámbulo: te quedas tieso, te echa hacia atrás y te da algo de sueño.
+func recibir_susto(por: Node, desde: Vector3) -> void:
+	if estado != Estado.DESPIERTO or _t_volteretta > 0.0:
+		return
+	var lejos := global_position - desde
+	lejos.y = 0.0
+	velocity = lejos.normalized() * 4.0 + Vector3(0, 3.0, 0)
+	_t_aturdido = 0.8
+	_t_ataque = 0.0
+	_estirar(Vector3(0.8, 1.35, 0.8))
+	_sumar_sueno(SUENO_BUU, por)
 
 
 func _cambiar_estado(e: int) -> void:
@@ -600,6 +771,7 @@ func _entrar_grogui() -> void:
 	_t_ataque = 0.0
 	_cambiar_estado(Estado.GROGUI)
 	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡GROGUI!", Color(1.0, 0.75, 0.3))
+	Sonido.efecto("grogui", global_position)
 
 
 func _salir_de_grogui() -> void:
@@ -610,7 +782,8 @@ func _salir_de_grogui() -> void:
 
 
 ## Se duerme: sale volando como un muñeco de trapo.
-func _dormir(empuje: Vector3) -> void:
+func _dormir(empuje: Vector3, por: Node = null) -> void:
+	_capturado = false
 	_cambiar_estado(Estado.DORMIDO)
 	sueno = SUENO_MAX
 	velocity = Vector3.ZERO
@@ -640,6 +813,7 @@ func _dormir(empuje: Vector3) -> void:
 	_trapo.linear_velocity = h * 1.3 + Vector3(0, 4.5, 0)
 	_trapo.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-3, 3), randf_range(-6, 6))
 	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡KO!", Color(1.0, 0.5, 0.5))
+	eliminado.emit(self, por)
 
 
 func _postura_trapo() -> void:
@@ -666,6 +840,10 @@ func _proceso_dormido() -> void:
 		if parado or _t_estado > 2.2:
 			_al_saco()
 	elif _t_estado > 1.6 and _saco:
+		_hacerse_sonambulo()
+	elif _capturado and _t_estado > 2.5:
+		# Se escapa del saco del Hombre del Saco... como fantasma
+		_capturado = false
 		_hacerse_sonambulo()
 
 
@@ -751,6 +929,8 @@ func revivir(en_origen := false) -> void:
 		_saco.queue_free()
 	_saco = null
 	_aplicar_fantasma(false)
+	_capturado = false
+	_tumbado_por = null
 	_modelo.transform = Transform3D(Basis(Vector3.UP, _orientacion), Vector3.ZERO)
 	_modelo.visible = true
 	_mano.visible = true
@@ -775,7 +955,10 @@ func roncar() -> void:
 		hacia.y = 0.0
 		var d := hacia.length()
 		if d < ALCANCE_RONQUIDO and (d < 0.6 or frente.dot(hacia / d) > 0.6):
-			p.recibir_sueno(SUENO_RONQUIDO)
+			p.recibir_sueno(SUENO_RONQUIDO, self)
+	# El ronquido hace mucho ruido: atrae al Hombre del Saco hacia aquí
+	hacer_ruido(global_position + frente * 2.0, 1.0)
+	Sonido.efecto("ronquido", global_position)
 	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.0, 0) + frente * 0.5, "¡RONC!", Color(0.7, 0.8, 1.0))
 	for k in 5:
 		var z := Label3D.new()
@@ -796,6 +979,57 @@ func roncar() -> void:
 		t.tween_property(z, "modulate:a", 0.0, 0.4).set_delay(0.5 + k * 0.06)
 		t.tween_property(z, "outline_modulate:a", 0.0, 0.4).set_delay(0.5 + k * 0.06)
 		t.chain().tween_callback(z.queue_free)
+
+
+## «¡Buu!» del sonámbulo: asusta al vivo más cercano que tenga delante.
+func asustar() -> void:
+	if estado != Estado.SONAMBULO or _recarga_buu > 0.0:
+		return
+	var frente := direccion_frente()
+	var mejor: Personaje = null
+	var mejor_d := 3.0
+	for n in get_tree().get_nodes_in_group("personajes"):
+		var p := n as Personaje
+		if p == null or p == self or p.estado != Estado.DESPIERTO:
+			continue
+		var hacia := p.global_position - global_position
+		hacia.y = 0.0
+		var d := hacia.length()
+		if d < mejor_d and (d < 1.0 or frente.dot(hacia / d) > 0.3):
+			mejor_d = d
+			mejor = p
+	_recarga_buu = RECARGA_BUU if mejor else 2.0
+	Sonido.efecto("buu", global_position)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.1, 0) + frente * 0.6, "¡BUU!", Color(0.75, 0.85, 1.0))
+	_bvx[0] = 2.6
+	_bvx[1] = 2.6
+	if mejor:
+		mejor.recibir_susto(self, global_position)
+		hacer_ruido(mejor.global_position, 0.6)
+
+
+## Atravesar a un vivo le da un escalofrío que lo frena.
+func _escalofrio() -> void:
+	for n in get_tree().get_nodes_in_group("personajes"):
+		var p := n as Personaje
+		if p == null or p == self or p.estado != Estado.DESPIERTO:
+			continue
+		if p.global_position.distance_to(global_position) < 0.75:
+			p.frenar(0.6)
+
+
+func fraccion_buu() -> float:
+	return 1.0 - _recarga_buu / RECARGA_BUU
+
+
+## Vuelve a la partida quitándole el sitio a otro (regla de los sonámbulos).
+func volver_a_la_partida(cantidad_sueno: float) -> void:
+	vuelta_usada = true
+	revivir(false)
+	sueno = cantidad_sueno
+	_t_sin_golpes = 0.0
+	_actualizar_etiqueta()
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡HE VUELTO!", Color(0.6, 1.0, 0.6))
 
 
 func _actualizar_etiqueta() -> void:
@@ -840,6 +1074,12 @@ func _empujar_objetos(vel_previa: Vector3) -> void:
 ## Devuelve [dirección, quiere_atacar] para los personajes que no controla el jugador.
 func _pensar(delta: float) -> Array:
 	_recarga_ia = maxf(_recarga_ia - delta, 0.0)
+	if ia == "bot":
+		return _pensar_bot(delta)
+	if ia == "guion":
+		var a := guion_atacar
+		guion_atacar = false
+		return [guion_dir, a]
 	if estado == Estado.SONAMBULO:
 		# Los sonámbulos de la IA deambulan despacio
 		_t_ia -= delta
@@ -879,6 +1119,129 @@ func _pensar(delta: float) -> Array:
 		_t_rodeo -= delta
 		dir = (dir * 0.3 + dir.cross(Vector3.UP) * _lado_rodeo).normalized()
 	return [dir * 0.25, false]
+
+
+## Jugadores de la IA (dificultad baja por defecto): huyen del Hombre del Saco,
+## pasean, a veces pegan a quien tienen al lado y rematan a quien dejaron grogui.
+func _pensar_bot(delta: float) -> Array:
+	var d := dificultad
+	var casa := get_tree().get_first_node_in_group("casa")
+	var enemigo := get_tree().get_first_node_in_group("enemigo") as Node3D
+	match estado:
+		Estado.GROGUI:
+			return [Vector3.ZERO, randf() < 0.03 + 0.07 * d]
+		Estado.SONAMBULO:
+			# Molestar de vez en cuando a los vivos cercanos
+			var vivo := _vivo_cercano(3.5)
+			if vivo and randf() < 0.01 + 0.02 * d:
+				mirar_hacia(vivo.global_position)
+				if _recarga_ronquido <= 0.0:
+					return [Vector3.ZERO, true, false]
+				if _recarga_buu <= 0.0:
+					return [Vector3.ZERO, false, true]
+			_t_ia -= delta
+			if _t_ia <= 0.0:
+				_t_ia = randf_range(2.0, 4.0)
+				_destino = casa.punto_aleatorio(false) if casa else global_position
+			return [_dir_hacia(_destino, delta) * 0.5, false, false]
+		Estado.DORMIDO:
+			return [Vector3.ZERO, false]
+
+	_t_decision -= delta
+	if _t_decision <= 0.0:
+		_t_decision = randf_range(0.4, 0.9) - 0.2 * d
+		var cerca_enemigo := false
+		if enemigo and enemigo.get("activo"):
+			var de := enemigo.global_position.distance_to(global_position)
+			cerca_enemigo = de < 6.0 + 3.0 * d and (de < 4.0 or _hay_vision(enemigo))
+		if cerca_enemigo:
+			_plan = "huir"
+			var lejos := global_position - enemigo.global_position
+			lejos.y = 0.0
+			_destino = global_position + lejos.normalized() * 7.0
+		elif casa and casa.zona_apagada(global_position):
+			_plan = "salir"
+			_destino = casa.punto_aleatorio(true)
+		else:
+			_victima = null
+			for n in get_tree().get_nodes_in_group("personajes"):
+				var p := n as Personaje
+				if p and p != self and p.tumbado_por() == self and p.global_position.distance_to(global_position) < 9.0:
+					_victima = p
+			var duelo: bool = remate_libre and enemigo == null or remate_libre and not enemigo.get("activo")
+			if duelo:
+				# Final: a por el otro
+				_victima = _vivo_cercano(40.0) if _victima == null else _victima
+				if _victima:
+					_plan = "rematar" if _victima.estado == Estado.GROGUI else "pegar"
+			elif _victima and randf() < 0.45 + 0.5 * d:
+				_plan = "rematar"
+			else:
+				var vecino := _vivo_cercano(2.8)
+				if vecino and _recarga_ia <= 0.0 and randf() < 0.18 + 0.4 * d:
+					_plan = "pegar"
+					_victima = vecino
+				elif _plan not in ["pasear", "pasear_rapido"] or global_position.distance_to(_destino) < 1.5:
+					_plan = "pasear_rapido" if randf() < 0.2 else "pasear"
+					_destino = casa.punto_aleatorio(true) if casa else global_position
+
+	match _plan:
+		"huir", "salir":
+			return [_dir_hacia(_destino, delta) * 1.0, false]
+		"rematar", "pegar":
+			if _victima == null or not is_instance_valid(_victima) or not _victima.esta_en_juego():
+				_plan = ""
+				return [Vector3.ZERO, false]
+			var dist := _victima.global_position.distance_to(global_position)
+			if dist < 1.5:
+				mirar_hacia(_victima.global_position)
+				var listo := _recarga_ia <= 0.0 and _t_ataque <= 0.0
+				if listo:
+					_recarga_ia = lerpf(3.5, 1.4, d) if _plan == "pegar" else 0.6
+					if remate_libre:
+						_recarga_ia = lerpf(1.2, 0.6, d)
+					if _plan == "pegar":
+						_plan = ""
+				return [Vector3.ZERO, listo]
+			if dist > (40.0 if remate_libre else 7.0):
+				_plan = ""
+			return [_dir_hacia(_victima.global_position, delta) * 0.95, false]
+		"pasear_rapido":
+			return [_dir_hacia(_destino, delta) * 0.95, false]
+		_:
+			return [_dir_hacia(_destino, delta) * 0.5, false]
+
+
+func _vivo_cercano(radio: float) -> Personaje:
+	var mejor: Personaje = null
+	var mejor_d := radio
+	for n in get_tree().get_nodes_in_group("personajes"):
+		var p := n as Personaje
+		if p == null or p == self or p.estado != Estado.DESPIERTO:
+			continue
+		var dd := p.global_position.distance_to(global_position)
+		if dd < mejor_d:
+			mejor_d = dd
+			mejor = p
+	return mejor
+
+
+## Dirección para ir hacia un punto siguiendo la malla de navegación (esquiva muebles y busca puertas).
+func _dir_hacia(destino: Vector3, delta: float) -> Vector3:
+	_t_ruta -= delta
+	if _t_ruta <= 0.0 or destino.distance_to(_destino_ruta) > 1.0 or _ruta.is_empty():
+		_t_ruta = 0.7
+		_destino_ruta = destino
+		var mapa := get_world_3d().navigation_map
+		_ruta = NavigationServer3D.map_get_path(mapa, global_position, destino, true)
+	while _ruta.size() > 1 and Vector2(_ruta[0].x - global_position.x, _ruta[0].z - global_position.z).length() < 0.5:
+		_ruta.remove_at(0)
+	var siguiente := destino if _ruta.is_empty() else _ruta[0]
+	var hacia := siguiente - global_position
+	hacia.y = 0.0
+	if hacia.length() < 0.3:
+		return Vector3.ZERO
+	return hacia.normalized()
 
 
 # ---------------------------------------------------------------- animación
@@ -1032,51 +1395,57 @@ func _animar(delta: float, en_suelo: bool) -> void:
 	for i in 2:
 		_bvx[i] -= acel_frente * 0.5 * delta
 
-	# ---- Almohadazo (se superpone a lo anterior)
+	# ---- Almohadazo del combo (se superpone a lo anterior)
 	var atq_cuerpo_y := 0.0
 	var atq_incl := 0.0
-	var p_ataque := 1.0 - _t_ataque / DUR_ATAQUE if _t_ataque > 0.0 else 1.0
-	const CARGA := 0.36
-	const SUELTA := 0.58
+	var g: Dictionary = GOLPES[_golpe]
+	var carga: float = g["carga"]
+	var suelta: float = g["suelta"]
+	var p_ataque := 1.0 - _t_ataque / _dur_golpe if _t_ataque > 0.0 else 1.0
 	if _t_ataque > 0.0:
+		var ini: Dictionary = g["ini"]
+		var fin: Dictionary = g["fin"]
 		var p := p_ataque
-		if p < CARGA:
-			# Carga: el brazo sube y se dobla detrás de la cabeza, hombros hacia atrás
-			var k := 1.0 - pow(1.0 - p / CARGA, 3.0)
-			_bx[1] = lerpf(_bx[1], 3.0, k)
-			_bz[1] = lerpf(_bz[1], 0.5, k)
-			_ax[1] = lerpf(_ax[1], 1.9, k)
-			_bx[0] = lerpf(_bx[0], 0.9, k)
-			_bz[0] = lerpf(_bz[0], -0.35, k)
-			_ax[0] = lerpf(_ax[0], 0.7, k)
-			atq_cuerpo_y = -0.5 * k
-			atq_incl = 0.2 * k
-			cabeza_x -= 0.12 * k
-			_bvx[1] = 0.0
-			_avx[1] = 0.0
-		elif p < SUELTA:
-			# Golpe: latigazo hacia delante y abajo, la cadera gira y el cuerpo se echa encima
-			var k := pow((p - CARGA) / (SUELTA - CARGA), 1.6)
+		if p < carga:
+			# Carga: el brazo se prepara (detrás de la cabeza, abierto o cruzado), hombros girados
+			var k := 1.0 - pow(1.0 - p / carga, 3.0)
+			for i in 2:
+				var objetivo: Array = ini["l" if i == 0 else "r"]
+				_bx[i] = lerpf(_bx[i], objetivo[0], k)
+				_bz[i] = lerpf(_bz[i], objetivo[1], k)
+				_ax[i] = lerpf(_ax[i], objetivo[2], k)
+				_bvx[i] = 0.0
+				_bvz[i] = 0.0
+				_avx[i] = 0.0
+			atq_cuerpo_y = float(ini["ty"]) * k
+			atq_incl = float(ini["inc"]) * k
+			cabeza_x -= 0.08 * k
+		elif p < suelta:
+			# Golpe: latigazo con la cadera, el codo se estira algo después que el hombro
+			var k := pow((p - carga) / (suelta - carga), 1.6)
 			var k_codo := minf(k * 1.4, 1.0)
-			var bx_prev: float = _bx[1]
-			_bx[1] = lerpf(3.0, 0.3, k)
-			_bz[1] = lerpf(0.5, -0.2, k)
-			_ax[1] = lerpf(1.9, 0.0, k_codo)
-			_bvx[1] = (_bx[1] - bx_prev) / maxf(delta, 0.001)
-			_bx[0] = lerpf(0.9, -0.7, k)
-			_ax[0] = lerpf(0.7, 0.3, k)
-			atq_cuerpo_y = lerpf(-0.5, 0.55, k)
-			atq_incl = lerpf(0.2, -0.45, k)
-			cabeza_x += 0.15 * k
-			altura -= 0.05 * k
+			for i in 2:
+				var a: Array = ini["l" if i == 0 else "r"]
+				var b: Array = fin["l" if i == 0 else "r"]
+				var bx_prev: float = _bx[i]
+				var bz_prev: float = _bz[i]
+				_bx[i] = lerpf(a[0], b[0], k)
+				_bz[i] = lerpf(a[1], b[1], k)
+				_ax[i] = lerpf(a[2], b[2], k_codo if i == 1 else k)
+				_bvx[i] = (_bx[i] - bx_prev) / maxf(delta, 0.001)
+				_bvz[i] = (_bz[i] - bz_prev) / maxf(delta, 0.001)
+			atq_cuerpo_y = lerpf(float(ini["ty"]), float(fin["ty"]), k)
+			atq_incl = lerpf(float(ini["inc"]), float(fin["inc"]), k)
+			cabeza_x += 0.1 * k
+			altura -= 0.04 * k
 		else:
 			# Recuperación: el cuerpo vuelve y los brazos caen por su peso (muelles)
-			var k := _suave((p - SUELTA) / (1.0 - SUELTA))
-			atq_cuerpo_y = lerpf(0.55, 0.0, k)
-			atq_incl = lerpf(-0.45, 0.0, k)
+			var k := _suave((p - suelta) / (1.0 - suelta))
+			atq_cuerpo_y = lerpf(float(fin["ty"]), 0.0, k)
+			atq_incl = lerpf(float(fin["inc"]), 0.0, k)
 
 	# Muelles de los brazos (fuera de la carga y el golpe)
-	var en_golpe := _t_ataque > 0.0 and p_ataque < SUELTA
+	var en_golpe := _t_ataque > 0.0 and p_ataque < suelta
 	for i in 2:
 		if en_golpe:
 			continue

@@ -18,6 +18,12 @@ var pitch := -0.32
 var _brazo: SpringArm3D
 var _camara: Camera3D
 var _sin_tocar := 0.0
+var _sacudida := 0.0
+
+
+## Tiembla la cámara (golpes fuertes, capturas...).
+func sacudir(fuerza: float) -> void:
+	_sacudida = maxf(_sacudida, fuerza)
 
 
 func _ready() -> void:
@@ -83,3 +89,11 @@ func _process(delta: float) -> void:
 		global_position = global_position.lerp(destino, 1.0 - exp(-14.0 * delta))
 
 	rotation = Vector3(pitch, yaw, 0.0)
+	if _sacudida > 0.001:
+		_sacudida = move_toward(_sacudida, 0.0, delta * 2.5)
+		var t := Time.get_ticks_msec() * 0.001
+		_camara.position = Vector3(sin(t * 61.0), cos(t * 53.0), 0) * _sacudida * 0.12
+		_camara.rotation.z = sin(t * 47.0) * _sacudida * 0.03
+	else:
+		_camara.position = Vector3.ZERO
+		_camara.rotation.z = 0.0

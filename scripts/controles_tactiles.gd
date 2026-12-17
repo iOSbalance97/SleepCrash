@@ -26,6 +26,11 @@ var modo := "normal":
 				_soltar_todo()
 		queue_redraw()
 ## Fracción cargada del ronquido (0 a 1) para dibujar su recarga
+var recarga_buu := 1.0:
+	set(valor):
+		if absf(valor - recarga_buu) > 0.01:
+			recarga_buu = valor
+			queue_redraw()
 var recarga := 1.0:
 	set(valor):
 		if absf(valor - recarga) > 0.01:
@@ -115,6 +120,8 @@ func _visible(b: Dictionary) -> bool:
 			return modo == "sonambulo" and al_despertar.is_valid()
 		&"atacar":
 			return modo != "dormido"
+		&"saltar":
+			return modo == "normal" or modo == "sonambulo"
 		_:
 			return modo == "normal"
 
@@ -124,6 +131,8 @@ func _texto(b: Dictionary) -> String:
 		match modo:
 			"grogui": return "¡DESPIERTA!"
 			"sonambulo": return "RONCAR"
+	if b["accion"] == &"saltar" and modo == "sonambulo":
+		return "¡BUU!"
 	return b["texto"]
 
 
@@ -170,11 +179,8 @@ func _arrastrar(indice: int, pos: Vector2, relativo: Vector2) -> void:
 		return
 	var rol: StringName = _dedos[indice]["rol"]
 	if rol == &"joy":
+		# La base se queda fija donde pusiste el dedo; solo se mueve la palanca
 		_joy_pos = pos
-		# Si el pulgar se aleja mucho, el joystick lo sigue
-		var hacia := _joy_pos - _joy_centro
-		if hacia.length() > RADIO_JOY * 1.4:
-			_joy_centro = _joy_pos - hacia.normalized() * RADIO_JOY * 1.4
 		_aplicar_joy()
 		queue_redraw()
 	elif rol == &"camara":
@@ -264,13 +270,14 @@ func _dibujar_botones() -> void:
 			c = Color(1.0, 0.85, 0.3)
 			r *= 1.0 + 0.06 * sin(Time.get_ticks_msec() * 0.02)
 			queue_redraw()
-		elif b["accion"] == &"atacar" and modo == "sonambulo":
+		elif b["accion"] in [&"atacar", &"saltar"] and modo == "sonambulo":
 			c = Color(0.6, 0.75, 1.0)
 		draw_circle(b["centro"], r, Color(c, 0.55 if pulsado else 0.28))
 		draw_arc(b["centro"], r, 0.0, TAU, 48, Color(1, 1, 1, 0.8), 3.0, true)
-		if b["accion"] == &"atacar" and modo == "sonambulo" and recarga < 1.0:
+		var carga := recarga if b["accion"] == &"atacar" else recarga_buu
+		if b["accion"] in [&"atacar", &"saltar"] and modo == "sonambulo" and carga < 1.0:
 			draw_circle(b["centro"], r, Color(0.05, 0.05, 0.15, 0.45))
-			draw_arc(b["centro"], r - 6.0, -PI * 0.5, -PI * 0.5 + TAU * recarga, 48, Color(0.75, 0.85, 1.0), 8.0, true)
+			draw_arc(b["centro"], r - 6.0, -PI * 0.5, -PI * 0.5 + TAU * carga, 48, Color(0.75, 0.85, 1.0), 8.0, true)
 		var tam := 22 if r > 60.0 else 17
 		if texto.length() > 9:
 			tam -= 3

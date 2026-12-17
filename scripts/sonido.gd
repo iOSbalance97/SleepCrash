@@ -1,0 +1,96 @@
+extends Node
+## Música y efectos (autoload "Sonido"). Todo está sintetizado por nosotros.
+##   Sonido.musica("menu" | "partida" | "final" | "")
+##   Sonido.efecto("golpe", posicion_opcional)
+
+const EFECTOS := ["golpe", "zas", "ronquido", "buu", "grogui", "saco", "arena", "campana",
+	"despertador", "apagon", "boton", "jojojo", "victoria", "derrota"]
+
+var volumen_musica := 0.7
+var volumen_efectos := 1.0
+
+var _musica_a: AudioStreamPlayer
+var _musica_b: AudioStreamPlayer
+var _actual := ""
+var _flujos := {}
+var _libres: Array[AudioStreamPlayer] = []
+var _libres_3d: Array[AudioStreamPlayer3D] = []
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_musica_a = AudioStreamPlayer.new()
+	_musica_b = AudioStreamPlayer.new()
+	for m in [_musica_a, _musica_b]:
+		m.volume_db = -80.0
+		add_child(m)
+	for k in 10:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_libres.append(p)
+	for k in 16:
+		var p := AudioStreamPlayer3D.new()
+		p.unit_size = 6.0
+		p.max_distance = 35.0
+		add_child(p)
+		_libres_3d.append(p)
+
+
+func _flujo(nombre: String) -> AudioStream:
+	if not _flujos.has(nombre):
+		var ruta := "res://sonidos/%s.wav" % nombre
+		var s: AudioStream = load(ruta) if ResourceLoader.exists(ruta) else null
+		if s is AudioStreamWAV and nombre.begins_with("musica_"):
+			var w := s as AudioStreamWAV
+			w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			w.loop_begin = 0
+			w.loop_end = w.data.size() / 2
+		_flujos[nombre] = s
+	return _flujos[nombre]
+
+
+## Cambia de música con un fundido.
+func musica(nombre: String) -> void:
+	if nombre == _actual:
+		return
+	_actual = nombre
+	var sale := _musica_a
+	var entra := _musica_b
+	_musica_a = entra
+	_musica_b = sale
+	var t := create_tween().set_parallel(true)
+	t.tween_property(sale, "volume_db", -60.0, 0.8)
+	if nombre != "":
+		entra.stream = _flujo("musica_" + nombre)
+		entra.volume_db = -50.0
+		entra.play()
+		t.tween_property(entra, "volume_db", linear_to_db(maxf(volumen_musica, 0.001)) - 4.0, 0.8)
+	t.chain().tween_callback(sale.stop)
+
+
+func efecto(nombre: String, donde: Variant = null, tono := 1.0, volumen := 1.0) -> void:
+	var s := _flujo(nombre)
+	if s == null or volumen_efectos <= 0.0:
+		return
+	var vol := linear_to_db(maxf(volumen * volumen_efectos, 0.001))
+	if donde is Vector3:
+		var p: AudioStreamPlayer3D = _libres_3d.pop_front()
+		_libres_3d.append(p)
+		p.stream = s
+		p.global_position = donde
+		p.pitch_scale = tono * randf_range(0.94, 1.06)
+		p.volume_db = vol
+		p.play()
+	else:
+		var p: AudioStreamPlayer = _libres.pop_front()
+		_libres.append(p)
+		p.stream = s
+		p.pitch_scale = tono
+		p.volume_db = vol
+		p.play()
+
+
+## Vibración del móvil (si está disponible).
+func vibrar(ms: int) -> void:
+	if OS.has_feature("mobile"):
+		Input.vibrate_handheld(ms)

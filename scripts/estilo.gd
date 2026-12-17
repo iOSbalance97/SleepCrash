@@ -6,6 +6,7 @@ const CAPA_MUNDO := 1
 const CAPA_PERSONAJES := 2
 const CAPA_OBJETOS := 4
 const CAPA_SONAMBULOS := 8
+const CAPA_ENEMIGO := 16
 
 static var _cache: Dictionary = {}
 static var _toon: ShaderMaterial

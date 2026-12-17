@@ -3,6 +3,7 @@ extends Control
 ## Menú de pausa. Sigue funcionando con el juego pausado.
 
 var _seguir: Button
+var texto_reiniciar := "REINICIAR PRÁCTICA"
 
 
 func _ready() -> void:
@@ -28,7 +29,7 @@ func _ready() -> void:
 	_seguir = Tema.boton("SEGUIR", Tema.AMARILLO)
 	_seguir.pressed.connect(cerrar)
 	caja.add_child(_seguir)
-	var reiniciar := Tema.boton("REINICIAR PRÁCTICA")
+	var reiniciar := Tema.boton(texto_reiniciar)
 	reiniciar.pressed.connect(_reiniciar)
 	caja.add_child(reiniciar)
 	var salir := Tema.boton("VOLVER AL INICIO")

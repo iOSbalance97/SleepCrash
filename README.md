@@ -1,6 +1,6 @@
 # SleepCrash
 
-Juego de fiesta para iOS (y más adelante Android) hecho con Godot 4.8: todos contra todos a almohadazos, por rondas, hasta que solo queda uno despierto.
+Juego de fiesta para iOS (y más adelante Android) hecho con Godot 4.8: diez jugadores en pijama contra el Hombre del Saco. Se lleva a los que caen grogui; los demás se hacen jugarretas para que caigan otros antes. Rondas 10 → 6 → 3 → 2 y final en el dormitorio.
 
 ## Descargar el IPA
 
@@ -16,8 +16,8 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 |---|---|---|---|
 | Moverse | Joystick (mitad izquierda) | Stick izquierdo | WASD |
 | Mirar | Deslizar en la mitad derecha | Stick derecho | J L I K |
-| Atacar · ¡Despierta! (Grogui) · Roncar (Sonámbulo) | ATACAR | R2 / R1 | F |
-| Saltar | SALTAR | Cruz | Espacio |
+| Atacar (combo derecha → revés → por encima) · ¡Despierta! (Grogui) · Roncar (Sonámbulo) | ATACAR | R2 / R1 | F |
+| Saltar · ¡Buu! (Sonámbulo) | SALTAR | Cruz | Espacio |
 | Voltereta | ESQUIVAR | Círculo | Mayús |
 | Fijar rival | FIJAR | L2 / L1 | Q |
 | Centrar cámara | — | Pulsar stick derecho | C |
@@ -29,12 +29,16 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 - [x] Calidad: estilo de dibujo animado con contornos, 6 personajes, 8 armas, 8 objetos, La Casa con 5 habitaciones y pantalla de inicio
 - [x] Fase 3: barra de sueño, Grogui, Dormido (muñeco de trapo y saco) y Sonámbulos (ronquido y objetos lanzados)
 - [x] Casa ampliada (x1,35), brazos con codo, almohadazo con carga y latigazo, andar encorvado con brazos colgando
-- [ ] Fase 4: partida de 10 con bots, rondas y apagón
+- [x] Fase 4: el Hombre del Saco (oído, vista, arena del sueño, nana, captura), partida de 10 con bots fáciles, rondas con apagones, final (duelo + contra el Saco), vuelta de los sonámbulos, combo de 3 golpes, música y efectos propios, vestíbulo nuevo, icono
+- [ ] Siguiente: muebles con juego, eventos aleatorios, repetición del último «¡al saco!», Monstruo del Armario, online
 
 ## Estructura
 
 - `scenes/inicio.tscn`: pantalla de inicio (principal, personajes, galería y opciones).
-- `scenes/partida.tscn`: modo práctica en La Casa.
+- `scenes/juego.tscn`: la partida de verdad (`scripts/juego.gd`: rondas, final, resultados).
+- `scenes/practica.tscn`: modo práctica en La Casa (`scripts/partida.gd`).
+- `scripts/hombre_del_saco.gd` y `scripts/modelado/modelos_enemigos.gd`: el enemigo.
+- `scripts/sonido.gd`: música y efectos (los genera `herramientas/audio.py`).
 - `scripts/personaje.gd`: el muñeco en pijama (movimiento, almohadazo, voltereta, animación).
 - `scripts/modelado/constructor.gd`: crea mallas suaves (tornos, cápsulas, cajas redondeadas...) con color y patrón por vértice.
 - `scripts/modelado/modelos_personajes.gd`: los 6 personajes.

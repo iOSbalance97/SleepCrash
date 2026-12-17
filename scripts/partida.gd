@@ -33,7 +33,23 @@ func _ready() -> void:
 	add_child(jugador)
 	jugador.add_to_group("personajes")
 	jugador.estado_cambiado.connect(_al_cambiar_estado)
+	_crear_rivales(puntos)
 
+	camara = CamaraTercera.new()
+	camara.objetivo = jugador
+	add_child(camara)
+	jugador.camara = camara
+
+	_crear_interfaz()
+	_al_cambiar_estado(jugador.estado)
+	jugador.golpe_acertado.connect(_al_acertar)
+	jugador.golpe_recibido.connect(_al_recibir)
+	Sonido.musica("partida")
+	_empezar()
+
+
+## Práctica: un sparring lento y 8 muñecos. (La partida de verdad lo cambia.)
+func _crear_rivales(puntos: Array) -> void:
 	# El sparring: anda muy despacio hacia ti y te ataca
 	sparring = Personaje.new()
 	sparring.es_muneco = true
@@ -57,13 +73,9 @@ func _ready() -> void:
 		add_child(m)
 		m.add_to_group("personajes")
 
-	camara = CamaraTercera.new()
-	camara.objetivo = jugador
-	add_child(camara)
-	jugador.camara = camara
 
-	_crear_interfaz()
-	_al_cambiar_estado(jugador.estado)
+func _empezar() -> void:
+	Personaje.remate_libre = true
 
 
 func _process(_delta: float) -> void:
@@ -91,13 +103,39 @@ func _process(_delta: float) -> void:
 			_estilo_barra.bg_color = Color(0.7, 0.8, 1.0)
 			_velo.color = Color(0.3, 0.45, 0.8, 0.18)
 			tactiles.recarga = jugador.fraccion_ronquido()
-			_consejo.text = "Empuja cosas contra los despiertos y ronca (RONCAR) cuando esté cargado"
+			tactiles.recarga_buu = jugador.fraccion_buu()
+			_consejo.text = _consejo_sonambulo()
 		Personaje.Estado.DORMIDO:
 			_velo.color = Color(0.03, 0.02, 0.08, 0.55)
 		_:
 			var s := jugador.sueno / Personaje.SUENO_MAX
 			_estilo_barra.bg_color = Color(0.55, 0.85, 1.0).lerp(Color(0.6, 0.45, 1.0), s)
 			_velo.color = Color(0.08, 0.04, 0.2, maxf(s - 0.5, 0.0) * 0.7)
+
+
+## Sensación de impacto: parón cortito, la cámara tiembla y el móvil vibra.
+func _al_acertar(fuerte: bool) -> void:
+	camara.sacudir(0.35 if fuerte else 0.18)
+	Sonido.vibrar(30 if fuerte else 15)
+	_paron(0.07 if fuerte else 0.04)
+
+
+func _al_recibir(fuerte: bool) -> void:
+	camara.sacudir(0.7 if fuerte else 0.4)
+	Sonido.vibrar(60 if fuerte else 30)
+	_paron(0.06)
+
+
+func _paron(segundos: float) -> void:
+	if Engine.time_scale < 0.99:
+		return
+	Engine.time_scale = 0.08
+	await get_tree().create_timer(segundos, true, false, true).timeout
+	Engine.time_scale = 1.0
+
+
+func _consejo_sonambulo() -> String:
+	return "Ronca (RONCAR) o asusta (¡BUU!) a los despiertos; empuja cosas contra ellos"
 
 
 func _al_cambiar_estado(e: int) -> void:
@@ -214,7 +252,7 @@ func _crear_interfaz() -> void:
 	raiz.add_child(_consejo)
 
 
-	var ayuda := Tema.etiqueta("Práctica · el Sparring viene despacio a por ti: ¡duérmelo tú antes!", 24)
+	var ayuda := Tema.etiqueta(_texto_ayuda(), 24)
 	ayuda.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	ayuda.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	ayuda.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -225,7 +263,10 @@ func _crear_interfaz() -> void:
 	t.tween_property(ayuda, "modulate:a", 0.0, 1.0)
 	t.tween_callback(ayuda.queue_free)
 
+	_interfaz_extra(raiz)
+
 	_pausa = MenuPausa.new()
+	_pausa.texto_reiniciar = _texto_reiniciar()
 	raiz.add_child(_pausa)
 
 	_fundido = ColorRect.new()
@@ -234,6 +275,18 @@ func _crear_interfaz() -> void:
 	_fundido.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	raiz.add_child(_fundido)
 	create_tween().tween_property(_fundido, "modulate:a", 0.0, 0.6)
+
+
+func _texto_ayuda() -> String:
+	return "Práctica · el Sparring viene despacio a por ti: ¡duérmelo tú antes!"
+
+
+func _texto_reiniciar() -> String:
+	return "REINICIAR PRÁCTICA"
+
+
+func _interfaz_extra(_raiz: Control) -> void:
+	pass
 
 
 func abrir_pausa() -> void:

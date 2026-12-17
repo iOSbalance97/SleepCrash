@@ -40,11 +40,15 @@ var _c: Dictionary = {}          # zona -> Constructor de muebles y paredes
 var _suelo := Constructor.new()  # suelos (sin contorno)
 var _cuerpo: StaticBody3D
 var _hay_ancla := false
+var _luz_zona := {}
+var apagadas := {}
+var _puertas_dormitorio: Array[Node3D] = []
 var _ancla_vieja := Vector3.ZERO
 var _ancla_nueva := Vector3.ZERO
 
 
 func _ready() -> void:
+	add_to_group("casa")
 	for z in ZONAS:
 		_c[z] = Constructor.new()
 	_cuerpo = StaticBody3D.new()
@@ -72,6 +76,128 @@ func _ready() -> void:
 	suelo_mi.mesh.surface_set_material(0, Estilo.material_toon_sin_contorno())
 	suelo_mi.name = "Suelos"
 	add_child(suelo_mi)
+	_navegacion()
+
+
+## Malla de navegación para el Hombre del Saco y los bots (se hornea al cargar, unos ms).
+func _navegacion() -> void:
+	var nm := NavigationMesh.new()
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = Estilo.CAPA_MUNDO
+	nm.agent_radius = 0.45
+	nm.agent_height = 1.8
+	nm.agent_max_climb = 0.3
+	nm.cell_size = 0.15
+	nm.cell_height = 0.1
+	var fuente := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nm, fuente, self)
+	NavigationServer3D.bake_from_source_geometry_data(nm, fuente)
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = nm
+	add_child(region)
+
+
+# ---------------------------------------------------------------- partida
+
+## Punto al azar por la casa (opcionalmente solo en habitaciones con luz).
+func punto_aleatorio(solo_encendidas := true) -> Vector3:
+	var zonas := []
+	for z in ZONAS:
+		if not (solo_encendidas and apagadas.has(z)):
+			zonas.append(z)
+	if zonas.is_empty():
+		zonas = ["dormitorio"]
+	var r := _rect_real(zonas.pick_random()).grow(-1.5)
+	var p := Vector3(randf_range(r.position.x, r.end.x), 0.0, randf_range(r.position.y, r.end.y))
+	var mapa := get_world_3d().navigation_map
+	if NavigationServer3D.map_get_iteration_id(mapa) > 0:
+		p = NavigationServer3D.map_get_closest_point(mapa, p)
+	return p
+
+
+func zona_apagada(p: Vector3) -> bool:
+	return apagadas.has(zona_de(p))
+
+
+## Apaga una habitación: la luz parpadea y se va; el techo de sombra tapa la luna.
+func apagar(zona: String, aviso := 3.0) -> void:
+	if apagadas.has(zona):
+		return
+	apagadas[zona] = true
+	Sonido.efecto("apagon")
+	var luz: OmniLight3D = _luz_zona.get(zona)
+	if luz:
+		var t := create_tween()
+		for k in int(aviso / 0.3):
+			t.tween_property(luz, "light_energy", 0.2, 0.12)
+			t.tween_property(luz, "light_energy", 1.3, 0.18)
+		t.tween_property(luz, "light_energy", 0.0, 0.25)
+	var techo := MeshInstance3D.new()
+	var caja := BoxMesh.new()
+	var r := _rect_real(zona)
+	caja.size = Vector3(r.size.x + 0.6, 0.1, r.size.y + 0.6)
+	techo.mesh = caja
+	techo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	techo.position = Vector3(r.get_center().x, ALTO + 0.4, r.get_center().y)
+	techo.name = "Oscuridad_" + zona
+	techo.visible = false
+	add_child(techo)
+	get_tree().create_timer(aviso).timeout.connect(func(): techo.visible = true)
+
+
+## Vuelve a encender toda la casa (nueva partida).
+func encender_todo() -> void:
+	for z in apagadas.keys():
+		var luz: OmniLight3D = _luz_zona.get(z)
+		if luz:
+			luz.light_energy = 1.3
+		var techo := get_node_or_null("Oscuridad_" + z)
+		if techo:
+			techo.queue_free()
+	apagadas.clear()
+
+
+## Para la final: cierra las puertas del dormitorio.
+func cerrar_dormitorio() -> void:
+	for datos in [[true, -2.0, -7.0], [false, 0.0, -4.6]]:
+		var eje_x: bool = datos[0]
+		var punto := Vector3(datos[2], 0, datos[1]) if eje_x else Vector3(datos[1], 0, datos[2])
+		var real := mapear(punto)
+		var centro := Vector3(real.x, 1.1, datos[1] * ESCALA) if eje_x else Vector3(datos[1] * ESCALA, 1.1, real.z)
+		var puerta := StaticBody3D.new()
+		puerta.collision_layer = Estilo.CAPA_MUNDO
+		var forma := CollisionShape3D.new()
+		var bx := BoxShape3D.new()
+		bx.size = Vector3(2.5, 2.3, 0.2) if eje_x else Vector3(0.2, 2.3, 2.5)
+		forma.shape = bx
+		puerta.add_child(forma)
+		var c := Constructor.new()
+		c.caja(Vector3.ZERO, bx.size, Color(0.72, 0.48, 0.3), P.LISO, 0.04)
+		var tablero := Vector3(1.9, 0.75, 0.04) if eje_x else Vector3(0.04, 0.75, 1.9)
+		for dy in [-0.5, 0.45]:
+			c.caja(Vector3(0, dy, 0), tablero + (Vector3(0, 0, 0.2) if eje_x else Vector3(0.2, 0, 0)), Color(0.62, 0.4, 0.25), P.LISO, 0.03)
+		c.esfera(Vector3(0.8, 0.0, 0.14) if eje_x else Vector3(0.14, 0.0, 0.8), 0.06, Color(0.95, 0.8, 0.4))
+		var mi := MeshInstance3D.new()
+		mi.mesh = c.malla()
+		puerta.add_child(mi)
+		puerta.position = centro
+		add_child(puerta)
+		_puertas_dormitorio.append(puerta)
+
+
+func abrir_dormitorio() -> void:
+	for p in _puertas_dormitorio:
+		p.queue_free()
+	_puertas_dormitorio.clear()
+
+
+## Delante del armario del dormitorio (por aquí aparece el Hombre del Saco en la final).
+func punto_armario() -> Vector3:
+	return mapear(Vector3(-13.85, 0, -4.0)) + Vector3(1.4, 0, 0)
+
+
+func centro_dormitorio() -> Vector3:
+	return mapear(Vector3(-6.0, 0, -5.0))
 
 
 # ---------------------------------------------------------------- escala
@@ -855,3 +981,4 @@ func _luces() -> void:
 		l.omni_range = 12.0
 		l.omni_attenuation = 1.2
 		add_child(l)
+		_luz_zona[zona_de(l.position)] = l
