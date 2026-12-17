@@ -6,6 +6,7 @@ extends CharacterBody3D
 
 signal capturo(victima: Personaje)
 signal se_durmio
+signal rescatado(victima: Personaje, por: Node)
 
 enum Estado { QUIETO, PATRULLA, INVESTIGAR, PERSEGUIR, ARENA, CAPTURA, ATURDIDO, DORMIDO }
 
@@ -14,6 +15,8 @@ const ALCANCE_NANA := 3.5
 const ALCANCE_CAPTURA := 1.7
 const ALCANCE_MANOTAZO := 1.5
 const VISTA := 12.0
+## Segundos que tarda en atar el saco: si le pegan antes, suelta a la víctima
+const TIEMPO_RESCATE := 2.6
 
 ## 0 = muy fácil (para probar), 1 = normal
 var dificultad := 0.2
@@ -23,6 +26,8 @@ var modo_final := false
 var sueno := 0.0
 var estado := Estado.QUIETO
 var capturados := 0
+## Evento «¡El Saco tiene prisa!»
+var prisa := 1.0
 
 var _modelo: Node3D
 var _torso: Node3D
@@ -190,7 +195,7 @@ func _elegir_objetivo() -> Personaje:
 	var mejor_puntos := -INF
 	for n in get_tree().get_nodes_in_group("personajes"):
 		var p := n as Personaje
-		if p == null or not p.esta_en_juego():
+		if p == null or not p.esta_en_juego() or p.esta_escondido() or p.en_el_saco():
 			continue
 		var d := p.global_position.distance_to(global_position)
 		var grogui := p.estado == Personaje.Estado.GROGUI
@@ -207,7 +212,7 @@ func _elegir_objetivo() -> Personaje:
 # ---------------------------------------------------------------- lógica
 
 func _velocidad(base: float) -> float:
-	var v := base * (0.8 + 0.35 * dificultad) + 0.25 * (ronda - 1)
+	var v := (base * (0.8 + 0.35 * dificultad) + 0.25 * (ronda - 1)) * prisa
 	var casa := get_tree().get_first_node_in_group("casa")
 	if casa and casa.zona_apagada(global_position):
 		v *= 1.25
@@ -235,6 +240,7 @@ func _physics_process(delta: float) -> void:
 		_t_percepcion -= delta
 		if _t_percepcion <= 0.0 and estado in [Estado.PATRULLA, Estado.INVESTIGAR, Estado.PERSEGUIR]:
 			_t_percepcion = lerpf(0.5, 0.2, dificultad)
+			_husmear_escondites()
 			var o := _elegir_objetivo()
 			if o:
 				_objetivo = o
@@ -273,7 +279,7 @@ func _physics_process(delta: float) -> void:
 						_cambiar(Estado.ARENA)
 					else:
 						dir = _dir_hacia(_objetivo.global_position, delta)
-						rapidez = _velocidad(2.9)
+						rapidez = _velocidad(3.3)
 			Estado.ARENA:
 				_proceso_arena()
 			Estado.CAPTURA:
@@ -318,6 +324,26 @@ func _physics_process(delta: float) -> void:
 	_animar(delta)
 
 
+## Al pasar junto a un escondite ocupado, husmea y a veces encuentra a quien está dentro.
+func _husmear_escondites() -> void:
+	var casa := get_tree().get_first_node_in_group("casa")
+	if casa == null:
+		return
+	for e in casa.escondites:
+		var quien = e["ocupante"]
+		if quien == null or not is_instance_valid(quien):
+			continue
+		var d := Vector2(global_position.x - e["entrada"].x, global_position.z - e["entrada"].z).length()
+		if d < 2.2:
+			if randf() < 0.12:
+				Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.9, 0), "*snif, snif*", Color(0.9, 0.85, 0.7))
+			if randf() < lerpf(0.18, 0.35, dificultad):
+				quien.descubierto(self)
+				_objetivo = quien
+				_cambiar(Estado.PERSEGUIR)
+				return
+
+
 ## La nana: quien esté cerca va cogiendo sueño poco a poco.
 func _nana(delta: float) -> void:
 	_t_nana -= delta
@@ -344,7 +370,7 @@ func _proceso_arena() -> void:
 	var preparacion := lerpf(1.1, 0.7, dificultad)
 	if not _arena_lanzada and _t_estado >= preparacion:
 		_arena_lanzada = true
-		_recarga_arena = lerpf(6.0, 4.0, dificultad)
+		_recarga_arena = lerpf(5.0, 3.5, dificultad)
 		var frente := Vector3(-sin(_orientacion), 0, -cos(_orientacion))
 		for n in get_tree().get_nodes_in_group("personajes"):
 			var p := n as Personaje
@@ -391,18 +417,38 @@ func _soplar_arena(frente: Vector3) -> void:
 
 
 func _proceso_captura() -> void:
+	# 1) La agarra y la mete en el saco; 2) unos segundos atándolo (¡se le puede rescatar!);
+	# 3) se la lleva.
 	if not _captura_hecha and _t_estado > 0.35:
 		_captura_hecha = true
-		if _victima and is_instance_valid(_victima) and _victima.global_position.distance_to(global_position) < ALCANCE_CAPTURA + 0.6:
-			if _victima.capturar(self):
-				capturados += 1
-				_saco.scale = Vector3.ONE * (1.0 + 0.1 * capturados)
-				Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 3.1, 0), "¡JO, JO, JO!", Color(1.0, 0.85, 0.4))
-				Sonido.efecto("jojojo", global_position)
-				capturo.emit(_victima)
-	if _t_estado > 1.1:
+		if _victima and is_instance_valid(_victima) and _victima.estado == Personaje.Estado.GROGUI \
+				and _victima.global_position.distance_to(global_position) < ALCANCE_CAPTURA + 0.6:
+			_victima.meter_en_saco(_saco)
+		else:
+			_victima = null
+	var con_victima := _victima != null and is_instance_valid(_victima) and _victima.en_el_saco()
+	if con_victima:
+		# El saco patalea
+		_saco.rotation.z = 0.15 + sin(_t_estado * 22.0) * 0.18
+		_saco.scale = Vector3.ONE * (1.0 + 0.1 * capturados) * (1.0 + 0.06 * sin(_t_estado * 17.0))
+	if _t_estado > TIEMPO_RESCATE + 0.35:
+		if con_victima and _victima.capturar(self):
+			capturados += 1
+			_saco.scale = Vector3.ONE * (1.0 + 0.1 * capturados)
+			Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 3.1, 0), "¡JO, JO, JO!", Color(1.0, 0.85, 0.4))
+			Sonido.efecto("jojojo", global_position)
+			capturo.emit(_victima)
+		_victima = null
 		_objetivo = null
 		_cambiar(Estado.PATRULLA if activo else Estado.QUIETO)
+	elif not con_victima and _t_estado > 1.1:
+		_objetivo = null
+		_cambiar(Estado.PATRULLA if activo else Estado.QUIETO)
+
+
+## ¿Tiene a alguien en el saco ahora mismo? (para que los demás lo rescaten)
+func con_alguien_en_el_saco() -> bool:
+	return estado == Estado.CAPTURA and _victima != null and is_instance_valid(_victima) and _victima.en_el_saco()
 
 
 ## Le pegan: en la final, le entra sueño; siempre se queda un momento aturdido.
@@ -415,6 +461,19 @@ func recibir_golpe(atacante: Node, empuje: Vector3, sueno_extra: float) -> void:
 		if sueno >= 100.0:
 			_dormirse()
 			return
+	if con_alguien_en_el_saco():
+		# ¡Rescate!
+		var v := _victima
+		_victima = null
+		v.liberar()
+		_saco.scale = Vector3.ONE * (1.0 + 0.1 * capturados)
+		Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 3.0, 0), "¡RESCATE!", Color(0.6, 1.0, 0.6))
+		Sonido.efecto("golpe", global_position, 0.6)
+		rescatado.emit(v, atacante)
+		_inmune_aturdir = 3.0
+		_cambiar(Estado.ATURDIDO)
+		_t_estado = -0.9   # aturdido algo más de lo normal
+		return
 	if _inmune_aturdir <= 0.0 and estado != Estado.CAPTURA:
 		_inmune_aturdir = 3.0
 		_cambiar(Estado.ATURDIDO)

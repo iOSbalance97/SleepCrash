@@ -167,4 +167,12 @@ x = np.zeros(int(1.6*SR))
 for k, m in enumerate([67, 63, 60, 55]):
     c = pizz(m, 0.6, 1.0) + bajo(m - 12, 0.6, 0.6); i = int(k*0.25*SR); x[i:i+len(c)] += c
 guardar("derrota", x, 0.7)
+t = t_(0.45)
+guardar("boing", np.sin(2*np.pi*np.cumsum(180 + 260*np.sin(np.pi*t/0.45)*np.exp(-t*3))/SR) * np.exp(-t*5) * (1 + 0.3*np.sin(2*np.pi*14*t)), 0.7)
+t = t_(0.6)
+guardar("resbalon", np.sin(2*np.pi*np.cumsum(900*np.exp(-t*4) + 120)/SR) * np.exp(-t*3) * 0.7 + 0.3*paso_bajo(ruido(0.6), 0.2)*np.exp(-t*6), 0.6)
+x = np.zeros(int(0.6*SR))
+for k, m in enumerate([79, 84, 88]):
+    c = campana(m, 0.4, 0.8); i = int(k*0.07*SR); x[i:i+len(c)] += c[:len(x)-i]
+guardar("cafe", x, 0.55)
 print("ok")

@@ -4,7 +4,7 @@ extends Node
 ##   Sonido.efecto("golpe", posicion_opcional)
 
 const EFECTOS := ["golpe", "zas", "ronquido", "buu", "grogui", "saco", "arena", "campana",
-	"despertador", "apagon", "boton", "jojojo", "victoria", "derrota"]
+	"despertador", "apagon", "boton", "jojojo", "victoria", "derrota", "boing", "resbalon", "cafe"]
 
 var volumen_musica := 0.7
 var volumen_efectos := 1.0

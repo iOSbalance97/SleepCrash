@@ -43,6 +43,8 @@ var _hay_ancla := false
 var _luz_zona := {}
 var apagadas := {}
 var _puertas_dormitorio: Array[Node3D] = []
+## Escondites: {"nombre", "oculto" (donde se queda), "entrada" (donde se entra), "ocupante"}
+var escondites: Array[Dictionary] = []
 var _ancla_vieja := Vector3.ZERO
 var _ancla_nueva := Vector3.ZERO
 
@@ -99,6 +101,52 @@ func _navegacion() -> void:
 
 # ---------------------------------------------------------------- partida
 
+func _escondite(nombre: String, oculto: Vector3, entrada: Vector3) -> void:
+	escondites.append({"nombre": nombre, "oculto": _p(oculto), "entrada": _p(entrada), "ocupante": null})
+
+
+## El escondite libre más cercano (o vacío si no hay ninguno a mano).
+func escondite_cercano(punto: Vector3, radio := 1.6) -> Dictionary:
+	var mejor := {}
+	var mejor_d := radio
+	for e in escondites:
+		if e["ocupante"] != null and is_instance_valid(e["ocupante"]):
+			continue
+		var d := Vector2(punto.x - e["entrada"].x, punto.z - e["entrada"].z).length()
+		if d < mejor_d:
+			mejor_d = d
+			mejor = e
+	return mejor
+
+
+## Reparte trampas por el suelo para la partida.
+func poner_trampas(bloques := 6, platanos := 3, trampolines := 3) -> void:
+	for t in get_tree().get_nodes_in_group("trampas"):
+		t.queue_free()
+	var lista := []
+	for k in bloques:
+		lista.append("bloques")
+	for k in platanos:
+		lista.append("platano")
+	for k in trampolines:
+		lista.append("trampolin")
+	var puestos: Array[Vector3] = []
+	for tipo in lista:
+		for intento in 12:
+			var p := punto_aleatorio(false)
+			var libre := true
+			for q in puestos:
+				if q.distance_to(p) < 2.5:
+					libre = false
+			for e in escondites:
+				if e["entrada"].distance_to(p) < 1.8:
+					libre = false
+			if libre:
+				puestos.append(p)
+				add_child(Trampa.crear(tipo, p))
+				break
+
+
 ## Punto al azar por la casa (opcionalmente solo en habitaciones con luz).
 func punto_aleatorio(solo_encendidas := true) -> Vector3:
 	var zonas := []
@@ -143,6 +191,29 @@ func apagar(zona: String, aviso := 3.0) -> void:
 	techo.visible = false
 	add_child(techo)
 	get_tree().create_timer(aviso).timeout.connect(func(): techo.visible = true)
+
+
+## Todas las luces fuera unos segundos (evento); las habitaciones ya apagadas siguen apagadas.
+func apagon_total(segundos: float) -> void:
+	Sonido.efecto("apagon")
+	var luces_casa := []
+	for z in _luz_zona:
+		if not apagadas.has(z):
+			luces_casa.append(_luz_zona[z])
+			(_luz_zona[z] as OmniLight3D).light_energy = 0.05
+	var luna := get_node_or_null("Luna") as DirectionalLight3D
+	var energia_luna := luna.light_energy if luna else 0.0
+	if luna:
+		luna.light_energy = 0.25
+	var antes := apagadas.duplicate()
+	for z in ZONAS:
+		apagadas[z] = true
+	await get_tree().create_timer(segundos).timeout
+	for l in luces_casa:
+		l.light_energy = 1.3
+	apagadas = antes
+	if luna:
+		luna.light_energy = energia_luna
 
 
 ## Vuelve a encender toda la casa (nueva partida).
@@ -585,6 +656,7 @@ func _dormitorio() -> void:
 	for e: Vector3 in [Vector3(-0.9, 0.94, 0.2), Vector3(0.7, 0.94, 1.1), Vector3(-0.2, 0.94, 1.6), Vector3(1.0, 0.94, 0.0)]:
 		c.cilindro(_p(cama + e), 0.12, 0.02, Color(1.0, 0.88, 0.35), P.LISO, 0.005, 5)
 	_colision(cama + Vector3(0, 0.75, 0), Vector3(3.2, 0.3, 4.0))
+	_escondite("debajo de la cama", cama + Vector3(0, 0.05, 0), cama + Vector3(2.25, 0, 0.6))
 	# Cabecero
 	_caja(z, cama + Vector3(0, 1.2, -2.05), Vector3(3.5, 2.0, 0.2), MADERA.darkened(0.1), P.LISO, 0.1)
 	c.caja(_p(cama + Vector3(0, 1.4, -1.94)), Vector3(2.8, 1.2, 0.06), Color(0.6, 0.45, 0.8), P.LUNARES, 0.05)
@@ -598,6 +670,7 @@ func _dormitorio() -> void:
 	_objeto("despertador", Vector3(-7.0, 0.92, -9.1), Vector3(0, 0.3, 0), 0.9)
 	# Armario
 	_ancla(Vector3(-13.85, 0, -4.0))
+	_escondite("en el armario", Vector3(-13.2, 0.1, -4.0), Vector3(-12.0, 0, -4.0))
 	_caja(z, Vector3(-13.2, 1.3, -4.0), Vector3(1.2, 2.6, 2.6), MADERA.lightened(0.05), P.LISO, 0.06)
 	c.caja(_p(Vector3(-12.58, 1.3, -4.0)), Vector3(0.04, 2.3, 0.04), MADERA.darkened(0.3), P.LISO, 0.01)
 	for dz: float in [-0.15, 0.15]:
@@ -614,6 +687,7 @@ func _dormitorio() -> void:
 	_objeto("caja_musica", Vector3(-1.2, 1.1, -9.4), Vector3(0, 0.3, 0))
 	_sin_ancla()
 	_objeto("caja_juguetes", Vector3(-1.4, 0, -3.3), Vector3(0, -0.2, 0))
+	_escondite("en la caja de juguetes", Vector3(-1.4, 0.1, -3.3), Vector3(-1.4, 0, -2.3))
 	_colision(Vector3(-1.4, 0.33, -3.3), Vector3(1.16, 0.66, 0.76), -0.2)
 	_maceta(z, Vector3(-0.8, 0, -7.0))
 	_cuadro(z, Vector3(-5.0, 1.9, -2.0), Vector3(0, 0, -1), 1.0, 0.8, Color(0.5, 0.7, 0.95))
@@ -677,6 +751,7 @@ func _ninos() -> void:
 	_objeto("bloque", Vector3(6.8, 0.62, -9.4))
 	_sin_ancla()
 	_objeto("caja_juguetes", Vector3(3.6, 0, -3.2), Vector3(0, 0.1, 0))
+	_escondite("en la caja de juguetes", Vector3(3.6, 0.1, -3.2), Vector3(3.6, 0, -2.2))
 	_colision(Vector3(3.6, 0.33, -3.2), Vector3(1.16, 0.66, 0.76), 0.1)
 	_cuadro(z, Vector3(14.0, 1.9, -3.8), Vector3(-1, 0, 0), 1.0, 0.8, Color(0.95, 0.55, 0.6))
 	# Juguetes sueltos
@@ -724,6 +799,7 @@ func _salon() -> void:
 	var tela := Color(0.38, 0.55, 0.78)
 	_ancla(Vector3(-8.0, 0, 9.85))
 	_caja(z, Vector3(-8.0, 0.25, 9.1), Vector3(5.0, 0.5, 1.2), tela.darkened(0.1), P.LISO, 0.12)
+	_escondite("entre los cojines del sofá", Vector3(-8.0, 0.2, 9.1), Vector3(-8.0, 0, 7.9))
 	_caja(z, Vector3(-8.0, 0.8, 9.55), Vector3(5.0, 1.1, 0.35), tela, P.LISO, 0.15)
 	_caja(z, Vector3(-11.1, 0.25, 7.4), Vector3(1.2, 0.5, 3.4), tela.darkened(0.1), P.LISO, 0.12)
 	_caja(z, Vector3(-11.55, 0.8, 7.4), Vector3(0.35, 1.1, 3.4), tela, P.LISO, 0.15)
@@ -958,11 +1034,12 @@ func _luces() -> void:
 	add_child(mundo)
 
 	var luna := DirectionalLight3D.new()
+	luna.name = "Luna"
 	luna.rotation_degrees = Vector3(-58, 28, 0)
 	luna.light_energy = 1.05
 	luna.light_color = Color(0.92, 0.92, 1.0)
 	luna.shadow_enabled = true
-	luna.directional_shadow_max_distance = 40.0
+	luna.directional_shadow_max_distance = 26.0
 	luna.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	add_child(luna)
 

@@ -19,7 +19,8 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 | Atacar (combo derecha → revés → por encima) · ¡Despierta! (Grogui) · Roncar (Sonámbulo) | ATACAR | R2 / R1 | F |
 | Saltar · ¡Buu! (Sonámbulo) | SALTAR | Cruz | Espacio |
 | Voltereta | ESQUIVAR | Círculo | Mayús |
-| Fijar rival | FIJAR | L2 / L1 | Q |
+| Agarrar · ¡Lanzar! · Esconderse · Salir | AGARRAR | Cuadrado | E |
+| Fijar rival | — | L2 / L1 | Q |
 | Centrar cámara | — | Pulsar stick derecho | C |
 
 ## Estado
@@ -30,6 +31,7 @@ Se instala con SideStore o LiveContainer (el IPA va sin firmar).
 - [x] Fase 3: barra de sueño, Grogui, Dormido (muñeco de trapo y saco) y Sonámbulos (ronquido y objetos lanzados)
 - [x] Casa ampliada (x1,35), brazos con codo, almohadazo con carga y latigazo, andar encorvado con brazos colgando
 - [x] Fase 4: el Hombre del Saco (oído, vista, arena del sueño, nana, captura), partida de 10 con bots fáciles, rondas con apagones, final (duelo + contra el Saco), vuelta de los sonámbulos, combo de 3 golpes, música y efectos propios, vestíbulo nuevo, icono
+- [x] Jugarretas: agarrar y lanzar, rescatar del saco, escondites, trampas (piezas, plátanos, cojines trampolín), eventos sorpresa, rondas más cortas, joystick que no se suelta, 60 FPS estables
 - [ ] Siguiente: muebles con juego, eventos aleatorios, repetición del último «¡al saco!», Monstruo del Armario, online
 
 ## Estructura

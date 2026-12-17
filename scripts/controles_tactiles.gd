@@ -6,7 +6,9 @@ extends Control
 ## - Resto de la mitad derecha: girar la cámara.
 ## Se ocultan solos cuando se usa un mando y vuelven al tocar la pantalla.
 
-const RADIO_JOY := 95.0
+const RADIO_JOY := 105.0
+## Si el dedo se aleja más de esto, la base lo sigue (no hace falta llegar al borde de la pantalla)
+const ARRASTRE_JOY := 1.6
 const RADIO_MANDO_JOY := 42.0
 
 var camara: CamaraTercera
@@ -26,6 +28,12 @@ var modo := "normal":
 				_soltar_todo()
 		queue_redraw()
 ## Fracción cargada del ronquido (0 a 1) para dibujar su recarga
+## Texto del botón AGARRAR según el momento: AGARRAR, ¡LANZAR!, ESCONDERSE, SALIR
+var texto_agarrar := "AGARRAR":
+	set(valor):
+		if valor != texto_agarrar:
+			texto_agarrar = valor
+			queue_redraw()
 var recarga_buu := 1.0:
 	set(valor):
 		if absf(valor - recarga_buu) > 0.01:
@@ -79,7 +87,7 @@ func _colocar() -> void:
 		{"accion": &"atacar", "texto": "ATACAR", "centro": Vector2(x0 - 130 * e, s.y - 140 * e), "radio": 78.0 * e, "color": Color(1.0, 0.55, 0.35)},
 		{"accion": &"saltar", "texto": "SALTAR", "centro": Vector2(x0 - 285 * e, s.y - 85 * e), "radio": 54.0 * e, "color": Color(0.45, 0.8, 1.0)},
 		{"accion": &"esquivar", "texto": "ESQUIVAR", "centro": Vector2(x0 - 95 * e, s.y - 320 * e), "radio": 54.0 * e, "color": Color(0.6, 0.95, 0.55)},
-		{"accion": &"fijar", "texto": "FIJAR", "centro": Vector2(x0 - 250 * e, s.y - 260 * e), "radio": 44.0 * e, "color": Color(1.0, 0.85, 0.35)},
+		{"accion": &"agarrar", "texto": "AGARRAR", "centro": Vector2(x0 - 255 * e, s.y - 255 * e), "radio": 54.0 * e, "color": Color(1.0, 0.85, 0.35)},
 		{"accion": &"pausa", "texto": "II", "centro": Vector2(x0 - 50, 50), "radio": 34.0, "color": Color(0.85, 0.85, 0.95)},
 		{"accion": &"despertar", "texto": "DESPERTAR", "centro": Vector2(s.x * 0.5, 130), "radio": 58.0, "color": Color(1.0, 0.82, 0.3)},
 	]
@@ -133,6 +141,8 @@ func _texto(b: Dictionary) -> String:
 			"sonambulo": return "RONCAR"
 	if b["accion"] == &"saltar" and modo == "sonambulo":
 		return "¡BUU!"
+	if b["accion"] == &"agarrar":
+		return texto_agarrar
 	return b["texto"]
 
 
@@ -158,7 +168,7 @@ func _tocar(indice: int, pos: Vector2) -> void:
 				Input.action_press(b["accion"])
 			queue_redraw()
 			return
-	if pos.x < size.x * 0.45 and modo != "dormido":
+	if pos.x < size.x * 0.5 and modo != "dormido":
 		# Un dedo nuevo en la zona del joystick siempre toma el control: si el anterior
 		# se quedó "pegado" (iOS no avisó al levantarlo), queda liberado aquí.
 		for otro in _dedos.keys():
@@ -176,11 +186,22 @@ func _tocar(indice: int, pos: Vector2) -> void:
 
 func _arrastrar(indice: int, pos: Vector2, relativo: Vector2) -> void:
 	if not _dedos.has(indice):
-		return
+		# Un dedo que arrastra sin haberse registrado (iOS perdió su toque o lo dio por
+		# cancelado): si está en la mitad izquierda, recupera el joystick sin soltarlo.
+		if pos.x < size.x * 0.5 and not _joy_activo and modo != "dormido":
+			_dedos[indice] = {"rol": &"joy"}
+			_joy_activo = true
+			_joy_centro = pos - relativo.limit_length(RADIO_JOY * 0.5)
+		else:
+			return
 	var rol: StringName = _dedos[indice]["rol"]
 	if rol == &"joy":
-		# La base se queda fija donde pusiste el dedo; solo se mueve la palanca
+		# La base se queda fija donde pusiste el dedo; solo si te alejas mucho, te sigue
 		_joy_pos = pos
+		var hacia := _joy_pos - _joy_centro
+		var limite := RADIO_JOY * ARRASTRE_JOY
+		if hacia.length() > limite:
+			_joy_centro = _joy_pos - hacia.normalized() * limite
 		_aplicar_joy()
 		queue_redraw()
 	elif rol == &"camara":

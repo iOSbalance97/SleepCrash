@@ -45,6 +45,7 @@ func _ready() -> void:
 	jugador.golpe_acertado.connect(_al_acertar)
 	jugador.golpe_recibido.connect(_al_recibir)
 	Sonido.musica("partida")
+	get_tree().create_timer(0.5).timeout.connect(casa.poner_trampas)
 	_empezar()
 
 
@@ -76,6 +77,9 @@ func _crear_rivales(puntos: Array) -> void:
 
 func _empezar() -> void:
 	Personaje.remate_libre = true
+
+
+var _habia_especial := false
 
 
 func _process(_delta: float) -> void:
@@ -111,6 +115,22 @@ func _process(_delta: float) -> void:
 			var s := jugador.sueno / Personaje.SUENO_MAX
 			_estilo_barra.bg_color = Color(0.55, 0.85, 1.0).lerp(Color(0.6, 0.45, 1.0), s)
 			_velo.color = Color(0.08, 0.04, 0.2, maxf(s - 0.5, 0.0) * 0.7)
+			if jugador.esta_escondido():
+				_velo.color = Color(0.02, 0.02, 0.06, 0.55)
+	tactiles.texto_agarrar = jugador.texto_agarrar()
+	var especial := jugador.esta_escondido() or jugador._agarrado_por != null or jugador.en_el_saco()
+	if _habia_especial and not especial:
+		_al_cambiar_estado(jugador.estado)
+	_habia_especial = especial
+	if jugador.esta_escondido():
+		_estado.text = "Escondido"
+		_consejo.text = "Aquí no te ve, pero entra sueño. Pulsa SALIR para salir"
+	elif jugador._agarrado_por:
+		_estado.text = "¡Te han agarrado!"
+		_consejo.text = "¡Machaca ATACAR para escaparte!"
+	elif jugador.en_el_saco():
+		_estado.text = "¡En el saco!"
+		_consejo.text = "¡Que alguien le pegue al Hombre del Saco para rescatarte!"
 
 
 ## Sensación de impacto: parón cortito, la cámara tiembla y el móvil vibra.

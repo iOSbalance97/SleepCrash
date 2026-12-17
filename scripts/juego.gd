@@ -6,11 +6,13 @@ extends "res://scripts/partida.gd"
 ## (gana si lo duerme o si aguanta hasta que suene el despertador).
 
 const RONDAS := [
-	{"meta": 6, "tiempo": 110.0, "apagar": []},
-	{"meta": 3, "tiempo": 100.0, "apagar": ["cocina"]},
-	{"meta": 2, "tiempo": 90.0, "apagar": ["salon", "ninos"]},
+	{"meta": 6, "tiempo": 75.0, "apagar": []},
+	{"meta": 3, "tiempo": 70.0, "apagar": ["cocina"]},
+	{"meta": 2, "tiempo": 60.0, "apagar": ["salon", "ninos"]},
 ]
-const TIEMPO_FINAL := 90.0
+const TIEMPO_FINAL := 75.0
+const TIEMPO_DUELO := 45.0
+const EVENTOS := ["apagon", "dobles", "prisa", "cafe"]
 const VENTANA_VUELTA := 5.0
 const SUENO_VUELTA := 80.0
 const NOMBRES_BOTS := ["Bostezos", "Legañas", "Pantuflo", "Ronquidín", "Almohadón", "Modorro", "Siestecita", "Camisón", "Duermevela"]
@@ -35,6 +37,8 @@ var _caja_enemigo: VBoxContainer
 var _feed: VBoxContainer
 var _resultados: Control
 var _rondas_vivo := 0
+var _evento_hecho := false
+var _tiempo_ronda := 1.0
 var _premio_texto := ""
 
 
@@ -65,6 +69,7 @@ func _crear_rivales(puntos: Array) -> void:
 	enemigo.position = Vector3(0, -50, 0)
 	enemigo.capturo.connect(func(_v): pass)
 	enemigo.se_durmio.connect(_al_dormir_enemigo)
+	enemigo.rescatado.connect(func(v, por): _noticia("¡%s rescata a %s!" % [por.nombre if por is Personaje else "Alguien", v.nombre]))
 
 
 func _empezar() -> void:
@@ -114,6 +119,9 @@ func _siguiente_ronda() -> void:
 	if ronda <= RONDAS.size():
 		var r: Dictionary = RONDAS[ronda - 1]
 		tiempo = r["tiempo"]
+		_tiempo_ronda = tiempo
+		_evento_hecho = false
+		Personaje.multiplicador_golpes = 1.0
 		for z in r["apagar"]:
 			casa.apagar(z)
 		enemigo.ronda = ronda
@@ -162,7 +170,7 @@ func _preparar_final() -> void:
 	await get_tree().create_timer(3.0).timeout
 	for p in dos:
 		p.puede_actuar = true
-	tiempo = 60.0
+	tiempo = TIEMPO_DUELO
 	fase = "jugando"
 
 
@@ -212,8 +220,31 @@ func _process(delta: float) -> void:
 		for p in vivos():
 			if p.estado == Personaje.Estado.DESPIERTO and casa.zona_apagada(p.global_position):
 				p.sumar_sueno_suave(0.9)
+	if ronda <= 3 and not _evento_hecho and tiempo < _tiempo_ronda * 0.55:
+		_evento_hecho = true
+		_evento(EVENTOS.pick_random())
 	if tiempo <= 0.0:
 		_se_acabo_el_tiempo()
+
+
+## Eventos sorpresa a mitad de ronda.
+func _evento(cual: String) -> void:
+	match cual:
+		"apagon":
+			_anunciar("¡APAGÓN TOTAL!", "10 segundos a oscuras... ¡cuidado!")
+			casa.apagon_total(10.0)
+		"dobles":
+			_anunciar("¡ALMOHADAS DOBLES!", "15 segundos: los golpes dan el doble de sueño")
+			Personaje.multiplicador_golpes = 2.0
+			get_tree().create_timer(15.0).timeout.connect(func(): Personaje.multiplicador_golpes = 1.0)
+		"prisa":
+			_anunciar("¡EL SACO TIENE PRISA!", "Corre más durante 12 segundos")
+			enemigo.prisa = 1.4
+			get_tree().create_timer(12.0).timeout.connect(func(): enemigo.prisa = 1.0)
+		"cafe":
+			_anunciar("¡HA LLEGADO EL CAFÉ!", "Coge una taza: quita sueño")
+			for k in 3:
+				casa.add_child(Trampa.crear("cafe", casa.punto_aleatorio(true)))
 
 
 func _se_acabo_el_tiempo() -> void:

@@ -35,13 +35,13 @@ const RECARGA_VOLTERETA := 0.9
 ## carga/suelta: fracciones del golpe donde termina la carga y donde termina el latigazo.
 ## r/l: [brazo X, brazo Z, antebrazo X] del brazo derecho/izquierdo; ty: giro del torso; inc: inclinación.
 const GOLPES := {
-	"derecha": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 5.0, "lado": -1.0, "embestida": 1.6,
+	"derecha": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 6.5, "lado": -1.0, "embestida": 1.6,
 		"ini": {"r": [1.2, 1.25, 0.7], "l": [0.7, -0.25, 0.6], "ty": -0.6, "inc": 0.05},
 		"fin": {"r": [1.35, -0.75, 0.15], "l": [-0.3, -0.5, 0.4], "ty": 0.6, "inc": -0.15}},
-	"reves": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 5.0, "lado": 1.0, "embestida": 1.6,
+	"reves": {"dur": 0.36, "carga": 0.32, "suelta": 0.62, "sueno": 5.0, "empuje": 6.5, "lado": 1.0, "embestida": 1.6,
 		"ini": {"r": [1.35, -0.9, 1.6], "l": [0.2, -0.6, 0.4], "ty": 0.55, "inc": 0.05},
 		"fin": {"r": [1.25, 1.35, 0.05], "l": [0.5, -0.2, 0.6], "ty": -0.6, "inc": -0.12}},
-	"encima": {"dur": 0.5, "carga": 0.36, "suelta": 0.58, "sueno": 9.0, "empuje": 8.5, "lado": 0.0, "embestida": 2.6,
+	"encima": {"dur": 0.5, "carga": 0.36, "suelta": 0.58, "sueno": 9.0, "empuje": 11.0, "lado": 0.0, "embestida": 2.6,
 		"ini": {"r": [3.0, 0.5, 1.9], "l": [0.9, -0.35, 0.7], "ty": -0.5, "inc": 0.2},
 		"fin": {"r": [0.3, -0.2, 0.0], "l": [-0.7, -0.2, 0.3], "ty": 0.55, "inc": -0.45}},
 }
@@ -74,6 +74,8 @@ const VENTANA_VOLVER := 5.0
 
 ## En práctica cualquiera remata a un grogui; en la partida solo quien lo tumbó (o el enemigo).
 static var remate_libre := true
+## Evento «¡Almohadas dobles!»: multiplica el sueño y el empuje de los golpes
+static var multiplicador_golpes := 1.0
 
 @export var nombre := "Jugador"
 @export var skin := "dormilon"
@@ -93,6 +95,23 @@ var objetivo_ia: Personaje
 var guion_dir := Vector3.ZERO
 var guion_atacar := false
 var _golpe_pedido := false
+
+# Jugarretas, escondites y el saco
+const ALCANCE_AGARRE := 1.6
+const MAX_AGARRE := 2.6
+const VEL_LANZAMIENTO := 10.5
+const SUENO_LANZAMIENTO := 12.0
+const MAX_ESCONDIDO := 14.0
+var _agarrando: Personaje = null
+var _agarrado_por: Personaje = null
+var _t_agarre := 0.0
+var _forcejeo := 0.0
+var _t_lanzado := 0.0
+var _en_saco: Node3D = null
+var _escondite: Dictionary = {}
+var _t_escondido := 0.0
+var _t_trampa := 0.0
+var _lanzar_hacia := Vector3.INF
 var sueno := 0.0
 var estado := Estado.DESPIERTO
 var arma := "almohada"
@@ -203,7 +222,7 @@ func _ready() -> void:
 		_etiqueta.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		# Que no tape la pantalla cuando está pegado a la cámara
 		_etiqueta.visibility_range_begin = 2.8
-		_etiqueta.visibility_range_end = 30.0
+		_etiqueta.visibility_range_end = 14.0
 		add_child(_etiqueta)
 	_actualizar_etiqueta()
 
@@ -361,10 +380,23 @@ func _physics_process(delta: float) -> void:
 		sueno = maxf(sueno - RECUPERACION * delta, 0.0)
 		_actualizar_etiqueta()
 
-	if estado == Estado.GROGUI:
+	_t_trampa = maxf(_t_trampa - delta, 0.0)
+	_t_lanzado = maxf(_t_lanzado - delta, 0.0)
+	if _en_saco:
+		_proceso_en_saco(delta)
+		return
+
+	if estado == Estado.GROGUI and _agarrado_por == null:
 		_t_grogui -= delta
 		if _t_grogui <= 0.0:
 			_salir_de_grogui()
+
+	if _agarrado_por:
+		_proceso_agarrado(delta)
+		return
+	if not _escondite.is_empty():
+		_proceso_escondido(delta)
+		return
 
 	# Los rivales de práctica vuelven a estar despiertos al rato
 	if estado == Estado.SONAMBULO and es_muneco and ia != "bot" and _t_estado > VUELTA_BOT:
@@ -383,6 +415,7 @@ func _physics_process(delta: float) -> void:
 	var quiere_atacar := false
 	var quiere_saltar := false
 	var quiere_rodar := false
+	var quiere_agarrar := false
 	if not puede_actuar:
 		pass
 	elif not es_muneco:
@@ -390,6 +423,7 @@ func _physics_process(delta: float) -> void:
 		quiere_atacar = Input.is_action_just_pressed("atacar")
 		quiere_saltar = Input.is_action_just_pressed("saltar")
 		quiere_rodar = Input.is_action_just_pressed("esquivar")
+		quiere_agarrar = Input.is_action_just_pressed("agarrar")
 	else:
 		var decision := _pensar(delta)
 		dir = decision[0]
@@ -419,6 +453,16 @@ func _physics_process(delta: float) -> void:
 			_escalofrio()
 	if _t_frenado > 0.0:
 		factor *= 0.45
+	if _agarrando:
+		factor *= 0.6
+		_t_agarre += delta
+		if quiere_atacar or quiere_agarrar or _t_agarre > MAX_AGARRE:
+			lanzar()
+		quiere_atacar = false
+		quiere_agarrar = false
+		quiere_rodar = false
+	if quiere_agarrar and estado == Estado.DESPIERTO:
+		agarrar()
 
 	if quiere_saltar and en_suelo and _t_volteretta <= 0.0 and _t_aturdido <= 0.0:
 		velocity.y = FUERZA_SALTO
@@ -481,6 +525,9 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < -10.0:
 		global_position = _origen
 		velocity = Vector3.ZERO
+
+	if _agarrando:
+		_sujetar()
 
 	_animar(delta, en_suelo)
 	_vel_anterior = velocity
@@ -624,7 +671,7 @@ func _resolver_impacto() -> void:
 	var g: Dictionary = GOLPES[_golpe]
 	# Derecha empuja hacia tu izquierda, revés hacia tu derecha, por encima hacia delante
 	var lateral := frente.cross(Vector3.UP) * float(g["lado"])
-	var empuje := (frente * (1.0 - absf(float(g["lado"])) * 0.4) + lateral * 0.8).normalized() * float(g["empuje"]) + Vector3(0, 2.5, 0)
+	var empuje := (frente * (1.0 - absf(float(g["lado"])) * 0.4) + lateral * 0.8).normalized() * float(g["empuje"]) + Vector3(0, 2.5 if _golpe != "encima" else 5.0, 0)
 	var acerto := false
 	var fuerte := _golpe == "encima"
 	for r in get_world_3d().direct_space_state.intersect_shape(consulta, 16):
@@ -635,7 +682,7 @@ func _resolver_impacto() -> void:
 		elif c is Node3D and c.has_method("recibir_golpe"):
 			if not _hay_vision(c as Node3D):
 				continue
-			c.recibir_golpe(self, empuje, float(g["sueno"]))
+			c.recibir_golpe(self, empuje * (1.0 + (multiplicador_golpes - 1.0) * 0.5), float(g["sueno"]) * multiplicador_golpes)
 			hacer_ruido((c as Node3D).global_position, 1.0 if fuerte else 0.7)
 			acerto = true
 	if acerto:
@@ -724,6 +771,7 @@ func segundos_en_grogui() -> float:
 func capturar(por: Node) -> bool:
 	if estado != Estado.GROGUI:
 		return false
+	_en_saco = null
 	_capturado = true
 	_cambiar_estado(Estado.DORMIDO)
 	sueno = SUENO_MAX
@@ -736,6 +784,301 @@ func capturar(por: Node) -> bool:
 	Sonido.efecto("saco", global_position)
 	eliminado.emit(self, por)
 	return true
+
+
+# ---------------------------------------------------------------- jugarretas
+
+## Botón AGARRAR: agarra a quien tengas delante; si no hay nadie y hay un escondite, te escondes.
+func agarrar() -> void:
+	if not _escondite.is_empty():
+		salir_del_escondite()
+		return
+	if _agarrando:
+		lanzar()
+		return
+	if estado != Estado.DESPIERTO or _t_ataque > 0.0 or _t_volteretta > 0.0 or _t_aturdido > 0.0:
+		return
+	var presa := _presa_cercana()
+	if presa:
+		_agarrando = presa
+		presa._agarrado_por = self
+		presa._forcejeo = 0.0
+		presa._t_ataque = 0.0
+		presa._t_volteretta = 0.0
+		_t_agarre = 0.0
+		mirar_hacia(presa.global_position)
+		Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡TE PILLÉ!", Color(1.0, 0.85, 0.4))
+		Sonido.efecto("zas", global_position, 0.8)
+		hacer_ruido(global_position, 0.4)
+		return
+	var casa := get_tree().get_first_node_in_group("casa")
+	if casa:
+		var e: Dictionary = casa.escondite_cercano(global_position)
+		if not e.is_empty():
+			esconderse(e)
+
+
+func _presa_cercana() -> Personaje:
+	var frente := direccion_frente()
+	var mejor: Personaje = null
+	var mejor_d := ALCANCE_AGARRE
+	for n in get_tree().get_nodes_in_group("personajes"):
+		var p := n as Personaje
+		if p == null or p == self or not p.esta_en_juego() or p._agarrado_por or p._agarrando \
+				or not p._escondite.is_empty() or p._en_saco or p.esta_rodando():
+			continue
+		var hacia := p.global_position - global_position
+		hacia.y = 0.0
+		var d := hacia.length()
+		if d < mejor_d and (d < 0.8 or frente.dot(hacia / d) > 0.3) and _hay_vision(p):
+			mejor_d = d
+			mejor = p
+	return mejor
+
+
+## Qué haría ahora el botón AGARRAR (para su texto en pantalla).
+func texto_agarrar() -> String:
+	if not _escondite.is_empty():
+		return "SALIR"
+	if _agarrando:
+		return "¡LANZAR!"
+	if estado == Estado.DESPIERTO and _presa_cercana() == null:
+		var casa := get_tree().get_first_node_in_group("casa")
+		if casa and not casa.escondite_cercano(global_position).is_empty():
+			return "ESCONDERSE"
+	return "AGARRAR"
+
+
+## Mantiene a la presa delante, en alto, pataleando.
+func _sujetar() -> void:
+	var p := _agarrando
+	if p == null or not is_instance_valid(p) or p._agarrado_por != self:
+		_agarrando = null
+		return
+	var frente := direccion_frente()
+	p.global_position = global_position + frente * 0.8 + Vector3(0, 0.55, 0)
+	p.velocity = Vector3.ZERO
+	p._orientacion = _orientacion + PI
+
+
+## Lanza a quien tienes agarrado hacia delante (o hacia donde diga la IA).
+func lanzar() -> void:
+	var p := _agarrando
+	if p == null or not is_instance_valid(p):
+		_agarrando = null
+		return
+	var dir := direccion_frente()
+	if _lanzar_hacia != Vector3.INF:
+		var h := _lanzar_hacia - global_position
+		h.y = 0.0
+		if h.length() > 0.1:
+			dir = h.normalized()
+		_lanzar_hacia = Vector3.INF
+	_soltar(false)
+	p.global_position = global_position + dir * 1.0 + Vector3(0, 0.7, 0)
+	p.velocity = dir * VEL_LANZAMIENTO + Vector3(0, 5.5, 0)
+	p._t_aturdido = 0.9
+	p._t_lanzado = 1.2
+	p._estirar(Vector3(0.8, 1.3, 0.8))
+	p._sumar_sueno(SUENO_LANZAMIENTO * multiplicador_golpes, self)
+	p.golpe_recibido.emit(true)
+	golpe_acertado.emit(true)
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.4, 0), "¡ALLÁ VA!", Color(1.0, 0.7, 0.35))
+	Sonido.efecto("zas", global_position, 0.7, 1.0)
+	hacer_ruido(global_position, 0.8)
+
+
+## Suelta a la presa (si se escapa, el que agarraba se queda un momento tonto).
+func _soltar(se_escapa: bool) -> void:
+	var p := _agarrando
+	_agarrando = null
+	_t_agarre = 0.0
+	if p and is_instance_valid(p):
+		p._agarrado_por = null
+		p._forcejeo = 0.0
+		if se_escapa:
+			p.velocity = -direccion_frente() * -3.0 + Vector3(0, 3.0, 0)
+			Estilo.onomatopeya(get_parent(), p.global_position + Vector3(0, 2.2, 0), "¡ME ESCAPO!", Color(0.6, 1.0, 0.6))
+			_t_aturdido = 0.6
+
+
+## Agarrado: patalea (machacar ATACAR para escapar).
+func _proceso_agarrado(delta: float) -> void:
+	if _agarrado_por == null or not is_instance_valid(_agarrado_por) or _agarrado_por._agarrando != self:
+		_agarrado_por = null
+		return
+	var forcejea := false
+	if not es_muneco and puede_actuar:
+		forcejea = Input.is_action_just_pressed("atacar") or Input.is_action_just_pressed("saltar") or Input.is_action_just_pressed("agarrar")
+	elif es_muneco and estado == Estado.DESPIERTO:
+		forcejea = randf() < (0.025 + 0.04 * dificultad)
+	if forcejea and estado == Estado.DESPIERTO:
+		_forcejeo += 0.22
+		_estirar(Vector3(1.15, 0.9, 1.15))
+	if _forcejeo >= 1.0:
+		_agarrado_por._soltar(true)
+		return
+	_animar(delta, false)
+
+
+# ---------------------------------------------------------------- escondites
+
+func esconderse(e: Dictionary) -> void:
+	_escondite = e
+	e["ocupante"] = self
+	_t_escondido = 0.0
+	velocity = Vector3.ZERO
+	global_position = e["oculto"]
+	_modelo.visible = false
+	if _etiqueta:
+		_etiqueta.visible = false
+	collision_layer = 0
+	collision_mask = 0
+	Estilo.plumas(get_parent(), e["entrada"] + Vector3(0, 0.6, 0))
+	Sonido.efecto("zas", e["entrada"], 1.3, 0.5)
+
+
+func salir_del_escondite() -> void:
+	if _escondite.is_empty():
+		return
+	var e := _escondite
+	_escondite = {}
+	if e.get("ocupante") == self:
+		e["ocupante"] = null
+	global_position = e["entrada"] + Vector3(0, 0.1, 0)
+	mirar_hacia(e["entrada"] * 2.0 - e["oculto"])
+	_modelo.visible = true
+	if _etiqueta:
+		_etiqueta.visible = mostrar_etiqueta
+	_configurar_colision(estado)
+	_estirar(Vector3(0.85, 1.2, 0.85))
+
+
+func esta_escondido() -> bool:
+	return not _escondite.is_empty()
+
+
+## Escondido no te ven, pero el escondite da gustito y entra sueño; si el Saco
+## husmea justo al lado, te encuentra.
+func _proceso_escondido(delta: float) -> void:
+	_t_escondido += delta
+	sueno = minf(sueno + 1.3 * delta, SUENO_MAX - 1.0)
+	_actualizar_etiqueta()
+	var salir := false
+	if puede_actuar and not es_muneco:
+		salir = Input.is_action_just_pressed("agarrar") or Input.is_action_just_pressed("atacar") or Input.is_action_just_pressed("saltar")
+	if es_muneco and _t_escondido > 7.0 and randf() < 0.02:
+		salir = true
+	if salir or _t_escondido > MAX_ESCONDIDO:
+		salir_del_escondite()
+
+
+## El Hombre del Saco te saca del escondite: susto y grogui.
+func descubierto(por: Node) -> void:
+	if _escondite.is_empty():
+		return
+	salir_del_escondite()
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡TE ENCONTRÉ!", Color(1.0, 0.5, 0.4))
+	_sumar_sueno(SUENO_MAX, por)
+
+
+# ---------------------------------------------------------------- el saco
+
+## El Hombre del Saco te mete en el saco: tienes unos segundos para que te rescaten.
+func meter_en_saco(por: Node3D) -> void:
+	if _agarrado_por:
+		_agarrado_por._soltar(false)
+	_en_saco = por
+	velocity = Vector3.ZERO
+	_modelo.visible = false
+	_estrellas.visible = false
+	collision_layer = 0
+	collision_mask = 0
+	if _etiqueta:
+		_etiqueta.text = "¡SOCORRO!"
+		_etiqueta.visible = true
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡SOCORRO!", Color(1.0, 0.6, 0.5))
+	Sonido.efecto("saco", global_position)
+
+
+func en_el_saco() -> bool:
+	return _en_saco != null
+
+
+func _proceso_en_saco(_delta: float) -> void:
+	if not is_instance_valid(_en_saco):
+		_en_saco = null
+		return
+	global_position = _en_saco.global_position + Vector3(0, 0.3, 0)
+
+
+## ¡Rescatado! Sale del saco algo dormido pero en juego.
+func liberar() -> void:
+	if _en_saco == null:
+		return
+	var desde := _en_saco.global_position
+	_en_saco = null
+	_modelo.visible = true
+	_t_grogui = 0.0
+	_salir_de_grogui()
+	sueno = 55.0
+	var lado := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	global_position = desde + lado * 1.3 + Vector3(0, 0.6, 0)
+	velocity = lado * 4.0 + Vector3(0, 5.0, 0)
+	if _etiqueta:
+		_etiqueta.visible = mostrar_etiqueta
+	Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.3, 0), "¡LIBRE!", Color(0.6, 1.0, 0.6))
+
+
+# ---------------------------------------------------------------- trampas
+
+## Devuelve true si la trampa hizo efecto.
+func pisar_trampa(tipo: String, donde: Vector3) -> bool:
+	if estado == Estado.DORMIDO or _agarrado_por or _en_saco:
+		return false
+	match tipo:
+		"trampolin":
+			velocity.y = 10.5
+			_estirar(Vector3(0.75, 1.35, 0.75))
+			Estilo.onomatopeya(get_parent(), donde + Vector3(0, 1.4, 0), "¡BOING!", Color(1.0, 0.6, 0.85))
+			Sonido.efecto("boing", donde)
+			return true
+		"bloques":
+			if estado != Estado.DESPIERTO or _t_trampa > 0.0 or esta_rodando():
+				return false
+			_t_trampa = 1.5
+			velocity.y = 4.0
+			frenar(0.9)
+			_sumar_sueno(3.0)
+			hacer_ruido(global_position, 1.0)
+			Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡AY, AY, AY!", Color(1.0, 0.5, 0.4))
+			Sonido.efecto("golpe", donde, 1.6, 0.7)
+			return true
+		"platano":
+			if estado != Estado.DESPIERTO or _t_trampa > 0.0:
+				return false
+			_t_trampa = 1.5
+			var frente := direccion_frente()
+			velocity = frente * 7.5 + Vector3(0, 4.0, 0)
+			_t_aturdido = 1.1
+			_t_ataque = 0.0
+			_sumar_sueno(6.0)
+			hacer_ruido(global_position, 0.8)
+			_empezar_volteretta(frente)
+			Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡ZIUUUM!", Color(1.0, 0.9, 0.35))
+			Sonido.efecto("resbalon", donde)
+			return true
+		"cafe":
+			if estado == Estado.SONAMBULO:
+				return false
+			sueno = maxf(sueno - 45.0, 0.0)
+			if estado == Estado.GROGUI:
+				_t_grogui = 0.0
+			_actualizar_etiqueta()
+			Estilo.onomatopeya(get_parent(), global_position + Vector3(0, 2.2, 0), "¡CAFÉ!", Color(0.9, 0.7, 0.45))
+			Sonido.efecto("cafe", donde)
+			return true
+	return false
 
 
 ## Te frenan un momento (escalofrío al atravesar un sonámbulo).
@@ -758,6 +1101,12 @@ func recibir_susto(por: Node, desde: Vector3) -> void:
 
 
 func _cambiar_estado(e: int) -> void:
+	if _agarrando and e != Estado.DESPIERTO:
+		_soltar(false)
+	if _agarrado_por and (e == Estado.DORMIDO or e == Estado.SONAMBULO):
+		_agarrado_por._soltar(false)
+	if not _escondite.is_empty() and e != Estado.DESPIERTO:
+		salir_del_escondite()
 	estado = e
 	_t_estado = 0.0
 	_configurar_colision(e)
@@ -931,6 +1280,9 @@ func revivir(en_origen := false) -> void:
 	_aplicar_fantasma(false)
 	_capturado = false
 	_tumbado_por = null
+	_en_saco = null
+	if not _escondite.is_empty():
+		salir_del_escondite()
 	_modelo.transform = Transform3D(Basis(Vector3.UP, _orientacion), Vector3.ZERO)
 	_modelo.visible = true
 	_mano.visible = true
@@ -1048,7 +1400,7 @@ func _actualizar_etiqueta() -> void:
 			_etiqueta.visible = true
 		_:
 			_etiqueta.visible = sueno > 0.5 or ia != ""
-			_etiqueta.text = ("%s · " % nombre if ia != "" else "") + "Sueño %d" % int(sueno)
+			_etiqueta.text = nombre if ia == "bot" else ("%s · " % nombre if ia != "" else "") + "Sueño %d" % int(sueno)
 			_etiqueta.modulate = Color(1, 1, 1).lerp(Color(0.6, 0.65, 1.0), sueno / SUENO_MAX)
 
 
@@ -1147,14 +1499,35 @@ func _pensar_bot(delta: float) -> Array:
 		Estado.DORMIDO:
 			return [Vector3.ZERO, false]
 
+	var saco_activo: bool = enemigo != null and enemigo.get("activo")
+	# Tiene a alguien agarrado: se gira hacia el Hombre del Saco y ¡allá va!
+	if _agarrando:
+		if saco_activo:
+			_lanzar_hacia = enemigo.global_position
+			mirar_hacia(enemigo.global_position)
+		if _t_agarre > 0.7:
+			lanzar()
+		return [Vector3.ZERO, false]
+
 	_t_decision -= delta
+	if _t_decision <= 0.0 and _plan == "esconderse":
+		_t_decision = 0.3
+	elif _t_decision <= 0.0 and saco_activo and enemigo.call("con_alguien_en_el_saco") \
+			and enemigo.global_position.distance_to(global_position) < 9.0 and randf() < 0.35 + 0.4 * d:
+		# ¡Rescate! (o no...)
+		_t_decision = 1.5
+		_plan = "rescatar"
 	if _t_decision <= 0.0:
 		_t_decision = randf_range(0.4, 0.9) - 0.2 * d
 		var cerca_enemigo := false
 		if enemigo and enemigo.get("activo"):
 			var de := enemigo.global_position.distance_to(global_position)
 			cerca_enemigo = de < 6.0 + 3.0 * d and (de < 4.0 or _hay_vision(enemigo))
-		if cerca_enemigo:
+		var escondite: Dictionary = casa.escondite_cercano(global_position, 4.5) if casa else {}
+		if cerca_enemigo and not escondite.is_empty() and randf() < 0.3:
+			_plan = "esconderse"
+			_destino = escondite["entrada"]
+		elif cerca_enemigo:
 			_plan = "huir"
 			var lejos := global_position - enemigo.global_position
 			lejos.y = 0.0
@@ -1188,6 +1561,24 @@ func _pensar_bot(delta: float) -> Array:
 	match _plan:
 		"huir", "salir":
 			return [_dir_hacia(_destino, delta) * 1.0, false]
+		"esconderse":
+			if Vector2(_destino.x - global_position.x, _destino.z - global_position.z).length() < 0.9:
+				_plan = ""
+				if casa:
+					var e: Dictionary = casa.escondite_cercano(global_position, 1.4)
+					if not e.is_empty():
+						esconderse(e)
+				return [Vector3.ZERO, false]
+			return [_dir_hacia(_destino, delta) * 1.0, false]
+		"rescatar":
+			if not saco_activo or not enemigo.call("con_alguien_en_el_saco"):
+				_plan = ""
+				return [Vector3.ZERO, false]
+			var de := enemigo.global_position.distance_to(global_position)
+			if de < 1.9:
+				mirar_hacia(enemigo.global_position)
+				return [Vector3.ZERO, _t_ataque <= 0.0]
+			return [_dir_hacia(enemigo.global_position, delta) * 1.0, false]
 		"rematar", "pegar":
 			if _victima == null or not is_instance_valid(_victima) or not _victima.esta_en_juego():
 				_plan = ""
@@ -1195,6 +1586,13 @@ func _pensar_bot(delta: float) -> Array:
 			var dist := _victima.global_position.distance_to(global_position)
 			if dist < 1.5:
 				mirar_hacia(_victima.global_position)
+				# Jugarreta: a veces lo agarra para lanzárselo al Hombre del Saco
+				if _plan == "pegar" and saco_activo and _recarga_ia <= 0.0 and randf() < 0.3 + 0.3 * d \
+						and enemigo.global_position.distance_to(global_position) < 14.0:
+					_recarga_ia = lerpf(4.0, 2.0, d)
+					_plan = ""
+					agarrar()
+					return [Vector3.ZERO, false]
 				var listo := _recarga_ia <= 0.0 and _t_ataque <= 0.0
 				if listo:
 					_recarga_ia = lerpf(3.5, 1.4, d) if _plan == "pegar" else 0.6
@@ -1217,7 +1615,7 @@ func _vivo_cercano(radio: float) -> Personaje:
 	var mejor_d := radio
 	for n in get_tree().get_nodes_in_group("personajes"):
 		var p := n as Personaje
-		if p == null or p == self or p.estado != Estado.DESPIERTO:
+		if p == null or p == self or p.estado != Estado.DESPIERTO or p.esta_escondido():
 			continue
 		var dd := p.global_position.distance_to(global_position)
 		if dd < mejor_d:
