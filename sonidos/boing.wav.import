@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://nng8b7l8cf2l"
-path="res://.godot/imported/victoria.wav-1a2d2e1775e7283f7fce28c28bb723db.sample"
+uid="uid://ldq780kf6gv8"
+path="res://.godot/imported/boing.wav-c3addb834162f76121c7c8919d88b4c4.sample"
 
 [deps]
 
-source_file="res://sonidos/victoria.wav"
-dest_files=["res://.godot/imported/victoria.wav-1a2d2e1775e7283f7fce28c28bb723db.sample"]
+source_file="res://sonidos/boing.wav"
+dest_files=["res://.godot/imported/boing.wav-c3addb834162f76121c7c8919d88b4c4.sample"]
 
 [params]
 

@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://bmorhdoxmho26"
-path="res://.godot/imported/musica_final.wav-36cb6e7a25803cf1e977ecfd0a59c729.sample"
+uid="uid://bntfr2dro3e3d"
+path="res://.godot/imported/resbalon.wav-1cf053e2221e9bbc3962d12c2f8ba9b4.sample"
 
 [deps]
 
-source_file="res://sonidos/musica_final.wav"
-dest_files=["res://.godot/imported/musica_final.wav-36cb6e7a25803cf1e977ecfd0a59c729.sample"]
+source_file="res://sonidos/resbalon.wav"
+dest_files=["res://.godot/imported/resbalon.wav-1cf053e2221e9bbc3962d12c2f8ba9b4.sample"]
 
 [params]
 

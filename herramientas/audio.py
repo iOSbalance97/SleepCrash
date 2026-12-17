@@ -111,9 +111,10 @@ def cancion(nombre, bpm, compases, acordes, escala, raiz, estilo, vol=0.8):
 MAY = [0, 2, 4, 5, 7, 9, 11]
 MEN = [0, 2, 3, 5, 7, 8, 11]
 C = 60
-cancion("musica_menu", 92, 16, [[60,64,67],[57,60,64],[53,57,60],[55,59,62]], MAY, 60, "nana", 0.7)
-cancion("musica_partida", 124, 16, [[65,69,72],[62,65,69],[70,74,77],[72,76,79]], MAY, 65, "juego", 0.7)
-cancion("musica_final", 138, 16, [[57,60,64],[53,57,60],[52,56,59],[57,60,64]], MEN, 57, "final", 0.75)
+# La música está en musica.py
+# cancion("musica_menu", 92, 16, [[60,64,67],[57,60,64],[53,57,60],[55,59,62]], MAY, 60, "nana", 0.7)
+# cancion("musica_partida", 124, 16, [[65,69,72],[62,65,69],[70,74,77],[72,76,79]], MAY, 65, "juego", 0.7)
+# cancion("musica_final", 138, 16, [[57,60,64],[53,57,60],[52,56,59],[57,60,64]], MEN, 57, "final", 0.75)
 
 # ---------------- efectos
 def ruido(d): return rng.standard_normal(int(d*SR))
@@ -162,11 +163,11 @@ guardar("jojojo", x, 0.7)
 x = np.zeros(int(1.6*SR))
 for k, m in enumerate([72, 76, 79, 84, 88]):
     c = campana(m, 1.0, 1.0); i = int(k*0.12*SR); x[i:i+len(c)] += c
-guardar("victoria", x, 0.7)
+# victoria y derrota: musica.py
 x = np.zeros(int(1.6*SR))
 for k, m in enumerate([67, 63, 60, 55]):
     c = pizz(m, 0.6, 1.0) + bajo(m - 12, 0.6, 0.6); i = int(k*0.25*SR); x[i:i+len(c)] += c
-guardar("derrota", x, 0.7)
+pass
 t = t_(0.45)
 guardar("boing", np.sin(2*np.pi*np.cumsum(180 + 260*np.sin(np.pi*t/0.45)*np.exp(-t*3))/SR) * np.exp(-t*5) * (1 + 0.3*np.sin(2*np.pi*14*t)), 0.7)
 t = t_(0.6)

@@ -210,6 +210,11 @@ func _punto_lejos() -> Vector3:
 func _process(delta: float) -> void:
 	super(delta)
 	_actualizar_hud()
+	# Música dinámica: cuanto más cerca el Hombre del Saco, más suena la versión de peligro
+	var nivel := 0.0
+	if enemigo.activo and jugador.esta_en_juego() and ronda <= 3:
+		nivel = clampf((13.0 - enemigo.global_position.distance_to(jugador.global_position)) / 9.0, 0.0, 1.0)
+	Sonido.peligro(nivel)
 	if fase != "jugando":
 		return
 	tiempo -= delta
