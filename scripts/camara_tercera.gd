@@ -92,8 +92,9 @@ func _process(delta: float) -> void:
 	if _sacudida > 0.001:
 		_sacudida = move_toward(_sacudida, 0.0, delta * 2.5)
 		var t := Time.get_ticks_msec() * 0.001
-		_camara.position = Vector3(sin(t * 61.0), cos(t * 53.0), 0) * _sacudida * 0.12
-		_camara.rotation.z = sin(t * 47.0) * _sacudida * 0.03
+		# Con h_offset/v_offset: la posición de la cámara la controla el brazo (SpringArm3D)
+		_camara.h_offset = sin(t * 61.0) * _sacudida * 0.12
+		_camara.v_offset = cos(t * 53.0) * _sacudida * 0.12
 	else:
-		_camara.position = Vector3.ZERO
-		_camara.rotation.z = 0.0
+		_camara.h_offset = 0.0
+		_camara.v_offset = 0.0
